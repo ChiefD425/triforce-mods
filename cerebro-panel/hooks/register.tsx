@@ -143,7 +143,7 @@ export async function resolveSessionStart($: EngineInterface, nowMs: number): Pr
 }
 
 export const PS_PROCESS_SCRIPT =
-  `$now = Get-Date; 'PID PPID ELAPSED_SECONDS COMMANDLINE'; Get-CimInstance Win32_Process -Filter "Name = 'agy.exe' or Name = 'python.exe' or Name = 'pythonw.exe'" | ForEach-Object { $elapsed = if ($_.CreationDate) { [int][Math]::Max(0, [Math]::Floor(($now - $_.CreationDate).TotalSeconds)) } else { 0 }; $cmd = if ($_.CommandLine) { $_.CommandLine -replace '[\\r\\n]+', ' ' } else { '' }; "$($_.ProcessId) $($_.ParentProcessId) $elapsed $cmd" }`
+  `$now = Get-Date; 'PID PPID ELAPSED_SECONDS COMMANDLINE'; Get-CimInstance Win32_Process -Filter "Name = 'agy.exe' or Name = 'python.exe' or Name = 'pythonw.exe' or Name = 'node.exe'" | ForEach-Object { $elapsed = if ($_.CreationDate) { [int][Math]::Max(0, [Math]::Floor(($now - $_.CreationDate).TotalSeconds)) } else { 0 }; $cmd = if ($_.CommandLine) { $_.CommandLine -replace '[\\r\\n]+', ' ' } else { '' }; "$($_.ProcessId) $($_.ParentProcessId) $elapsed $cmd" }`
 
 const autoOpenedForAtom = atom({ plugin: 'cerebro-panel', key: 'autoOpenedFor' } as const, '')
 const pollAtom = atom({ plugin: 'cerebro-panel', key: 'poll' } as const, { at: 0, files: 0, error: '', runsDir: '' })
@@ -386,7 +386,9 @@ export function buildDirectCalls(
   // Log pairing: start line without end line
   for (const [id, start] of starts.entries()) {
     if (!ends.has(id)) {
-      const childRow = psRows.find(r => r.ppid === start.pid)
+      // A call on another machine has no agy child here, only ssh: the wrapper itself shows it is running.
+      const wrapper = psRowsByPid.get(start.pid)
+      const childRow = psRows.find(r => r.ppid === start.pid) ?? (wrapper?.args.includes('agy-print.js') ? wrapper : undefined)
       if (childRow) {
         claimedLivePids.add(childRow.pid)
         claimedStartIds.add(id)
