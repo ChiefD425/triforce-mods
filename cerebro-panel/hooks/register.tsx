@@ -41,7 +41,7 @@ import {
   recordStart,
   subagentTokens,
 } from './subagents'
-import { AgyCard, agyItemFromCall, agyItemFromTask, GEMINI, SubagentCards } from './cards'
+import { AgyCard, agyItemFromCall, agyItemFromTask, GEMINI, KEEP_FINISHED, SubagentCards } from './cards'
 import {
   asUsed,
   claudeQuotaFrom,
@@ -154,6 +154,7 @@ const quotaVersionAtom = atom({ plugin: 'cerebro-panel', key: 'quotaVersion' } a
 let latestRuns: RunView[] = []
 let latestDirectCalls: DirectCall[] = []
 let toggledRuns = new Set<string>()
+const expandedLists = new Set<string>()
 let latestRunsDir = ''
 let subagents: SubagentView[] = []
 let subagentSessionId = ''
@@ -1216,12 +1217,16 @@ export const register: Register = on => {
     const runs = latestRuns
     const directCalls = latestDirectCalls
     const poll = await read($, pollAtom)
+    const toggleList = async (id: string) => {
+      if (!expandedLists.delete(id)) expandedLists.add(id)
+      const now = await $.clock.now()
+      await update($, pollAtom, prev => ({ ...prev, at: now }))
+    }
     const w = Math.max(20, (e.props.bodyColumns || 40) - 3)
     const runsDir = poll.runsDir || latestRunsDir
     const handoffsBlock =
       latestHandoffs.length === 0 ? null : (
-        <Box flexDirection="column" marginTop={1}>
-          <Text dimColor>{'─'.repeat(w)}</Text>
+        <Box flexDirection="column" marginBottom={1}>
           <Text bold>{`Handoffs · ${latestHandoffs.length}`}</Text>
           {latestHandoffs.map((handoff, i) => (
             <Button
@@ -1234,6 +1239,7 @@ export const register: Register = on => {
             />
           ))}
           <Text dimColor>Press one to put it in the prompt box, or type /cerebro resume [n].</Text>
+          <Text dimColor>{'─'.repeat(w)}</Text>
         </Box>
       )
 
@@ -1423,23 +1429,46 @@ export const register: Register = on => {
         key: 'calls',
         live: callsLive,
         present: directCalls.length > 0,
-        render: (first: boolean) => (
-          <Box flexDirection="column" marginTop={first ? 0 : 1}>
-            {!first && <Text dimColor>{'─'.repeat(w)}</Text>}
-            {/* Header row */}
-            <Box flexDirection="row" justifyContent="space-between" marginBottom={1}>
-              <Text bold color={GEMINI}>Gemini subagents</Text>
-              {directCalls.some(c => c.state === 'live')
-                ? chip(`● ${directCalls.filter(c => c.state === 'live').length} live`, 'yellow', Text)
-                : chip('○ idle', 'gray', Text)}
-            </Box>
+        render: (first: boolean) => {
+          const notLive = directCalls.filter(c => c.state !== 'live').length
+          const older = Math.max(0, notLive - KEEP_FINISHED)
+          let shownNonLive = 0
+          const visibleCalls = expandedLists.has('calls')
+            ? directCalls
+            : directCalls.filter(c => {
+                if (c.state === 'live') return true
+                if (shownNonLive < KEEP_FINISHED) {
+                  shownNonLive++
+                  return true
+                }
+                return false
+              })
+          return (
+            <Box flexDirection="column" marginTop={first ? 0 : 1}>
+              {!first && <Text dimColor>{'─'.repeat(w)}</Text>}
+              {/* Header row */}
+              <Box flexDirection="row" justifyContent="space-between" marginBottom={1}>
+                <Text bold color={GEMINI}>Gemini subagents</Text>
+                {directCalls.some(c => c.state === 'live')
+                  ? chip(`● ${directCalls.filter(c => c.state === 'live').length} live`, 'yellow', Text)
+                  : chip('○ idle', 'gray', Text)}
+              </Box>
 
-            {/* Direct call task blocks */}
-            {directCalls.map((call, i) => (
-              <AgyCard key={`agy-call-${call.id || i}`} item={agyItemFromCall(call, i)} width={w} tick={Math.floor(Date.now() / 600)} Box={Box} Text={Text} Svg={Svg} />
-            ))}
-          </Box>
-        ),
+              {/* Direct call task blocks */}
+              {visibleCalls.map((call, i) => (
+                <AgyCard key={`agy-call-${call.id || i}`} item={agyItemFromCall(call, i)} width={w} tick={Math.floor(Date.now() / 600)} Box={Box} Text={Text} Svg={Svg} />
+              ))}
+              {older > 0 && (
+                <Button
+                  key="fold-calls"
+                  plain
+                  label={expandedLists.has('calls') ? '▾ Show fewer' : `▸ ${older} older`}
+                  onPress={() => toggleList('calls')}
+                />
+              )}
+            </Box>
+          )
+        },
       },
       {
         key: 'subs',
@@ -1447,7 +1476,18 @@ export const register: Register = on => {
         present: subagents.length > 0,
         render: (first: boolean) => (
           <Box marginTop={first ? 0 : 1} flexDirection="column">
-            <SubagentCards list={subagents} width={w} nowMs={Date.now()} tick={Math.floor(Date.now() / 600)} Box={Box} Text={Text} Svg={Svg} />
+            <SubagentCards
+              list={subagents}
+              width={w}
+              nowMs={Date.now()}
+              tick={Math.floor(Date.now() / 600)}
+              Box={Box}
+              Text={Text}
+              Svg={Svg}
+              Button={Button}
+              expanded={expandedLists.has('subs')}
+              onToggle={() => toggleList('subs')}
+            />
           </Box>
         ),
       },
@@ -1493,12 +1533,12 @@ export const register: Register = on => {
             </Box>
           )}
         </Box>
+        {handoffsBlock}
         {sections.map((s, i) => (
           <Box key={s.key} flexDirection="column">
             {s.render(i === 0)}
           </Box>
         ))}
-        {handoffsBlock}
         {runsDir ? <Text dimColor>{runsDir}</Text> : null}
       </Box>
     )

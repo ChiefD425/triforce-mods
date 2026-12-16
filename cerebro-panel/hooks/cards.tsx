@@ -10,6 +10,7 @@ const INK = '#1c1917'
 const SPIN = ['◐', '◓', '◑', '◒']
 const PULSE = ['●∙∙', '∙●∙', '∙∙●', '∙●∙']
 const HISTORY = 3
+export const KEEP_FINISHED = 3
 // Columns the pet takes beside a card; the Svg is 48 by 36 CSS pixels.
 const PET_W = 8
 const PET_PX_W = 48
@@ -212,8 +213,11 @@ export function SubagentCards(props: {
   Box: any
   Text: any
   Svg: any | null
+  Button: any
+  expanded: boolean
+  onToggle: () => void | Promise<void>
 }) {
-  const { Box, Text, Svg } = props
+  const { Box, Text, Svg, Button } = props
   if (!props.list || props.list.length === 0) return null
 
   const width = Math.max(32, props.width)
@@ -234,6 +238,16 @@ export function SubagentCards(props: {
   const stopped = items
     .filter(m => m.item.status === 'failed' || m.item.status === 'killed')
     .sort((a, b) => b.item.startedAtMs - a.item.startedAtMs)
+
+  const notRunning = [...finished, ...stopped].sort((a, b) => b.item.startedAtMs - a.item.startedAtMs)
+  const olderCount = Math.max(0, notRunning.length - KEEP_FINISHED)
+  let shownFinished = finished
+  let shownStopped = stopped
+  if (!props.expanded && olderCount > 0) {
+    const kept = new Set(notRunning.slice(0, KEEP_FINISHED))
+    shownFinished = finished.filter(m => kept.has(m))
+    shownStopped = stopped.filter(m => kept.has(m))
+  }
 
   const header = (
     <Box key="header" flexDirection="row" justifyContent="space-between" width={width} marginBottom={1}>
@@ -348,13 +362,13 @@ export function SubagentCards(props: {
     )
   }
 
-  const group = (id: string, title: string, members: Member[], fill: string, ink: string) => {
+  const group = (id: string, title: string, members: Member[], fill: string, ink: string, total = members.length) => {
     if (members.length === 0) return null
     return (
       <Box key={`grp-${id}`} flexDirection="column" width={width} marginTop={1}>
         <Box key={`head-${id}`} flexDirection="row" width={width} backgroundColor={fill} paddingX={1} marginBottom={1}>
           <Text bold color={ink} backgroundColor={fill} wrap="truncate-end">
-            {`▾ ${title} · ${members.length}`.padEnd(Math.max(title.length + 6, width - 2))}
+            {`▾ ${title} · ${total}`.padEnd(Math.max(title.length + 6, width - 2))}
           </Text>
         </Box>
         {members.map(card)}
@@ -366,9 +380,17 @@ export function SubagentCards(props: {
     <Box flexDirection="column" width={width}>
       {header}
       {tiles.length ? tilesRow : null}
-      {group('running', 'Running', running, GOOD, '#ffffff')}
-      {group('finished', 'Finished', finished, WARN, INK)}
-      {group('stopped', 'Stopped', stopped, BAD, '#ffffff')}
+      {group('running', 'Running', running, GOOD, '#ffffff', running.length)}
+      {group('finished', 'Finished', shownFinished, WARN, INK, finished.length)}
+      {group('stopped', 'Stopped', shownStopped, BAD, '#ffffff', stopped.length)}
+      {olderCount > 0 ? (
+        <Button
+          key="fold-subs"
+          plain
+          label={props.expanded ? '▾ Show fewer' : `▸ ${olderCount} older`}
+          onPress={props.onToggle}
+        />
+      ) : null}
     </Box>
   )
 }
