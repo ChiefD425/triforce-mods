@@ -24,6 +24,15 @@ This file is the rule; `playbook.md` beside it is the how. The swarm runner and 
 One rule set for Windows and Linux/macOS. **[WIN]** marks Windows-only parts and **[UNIX]** Linux/macOS-only
 parts. `mini_cerebro.py` is the swarm runner on both.
 
+## Repos on another machine (always through this wrapper)
+
+Never run `ssh <host> ... agy` yourself: the call is logged on that machine and Cerebro here never shows it.
+Write the spec locally and let the local wrapper reach the host:
+
+    node <local agy-print.js> --host <ssh-host> --cwd '~/repo' [--remote-wrapper <path on host>] <agy args> --print "@spec.md"
+
+`--print @file` is read locally and sent over ssh. In Git Bash give remote paths as `~/...`.
+
 ## Division of labor
 
 - Coding tasks: Claude specs, agy implements, Claude code-reviews the diff. Authoring and review stay in

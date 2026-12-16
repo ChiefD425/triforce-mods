@@ -48,14 +48,56 @@ function cardHead(arg) {
   }
 }
 
+// Pulls our own flags out of argv; everything else belongs to agy.
+function parseRemote(argv) {
+  const remote = {};
+  const args = [];
+  const flags = { "--host": "host", "--cwd": "cwd", "--remote-wrapper": "wrapper" };
+  for (let i = 0; i < argv.length; i++) {
+    if (flags[argv[i]]) remote[flags[argv[i]]] = argv[++i];
+    else args.push(argv[i]);
+  }
+  return { remote, args };
+}
+
+const quote = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
+const quotePath = (p) => (p.startsWith("~/") ? '"$HOME"/' + quote(p.slice(2)) : quote(p));
+
+// The shell script the host runs. `specFile` is where stdin is saved first, or "" when there is no spec.
+function remoteScript({ cwd, wrapper }, args, specFile) {
+  const run = wrapper
+    ? `node ${quotePath(wrapper)} ${args.map(quote).join(" ")}`
+    : `agy update >/dev/null 2>&1; agy ${args.map(quote).join(" ")} --output-format json`;
+  return [
+    'export PATH="$HOME/.local/bin:$PATH"',
+    specFile && `cat > ${quote(specFile)}`,
+    `cd ${quotePath(cwd)} || exit 1`,
+    `${run} < /dev/null`,
+    "rc=$?",
+    specFile && `rm -f ${quote(specFile)}`,
+    "exit $rc",
+  ].filter(Boolean).join("\n");
+}
+
+// A remote wrapper prints plain text, so its token counts only exist on stderr.
+function parseUsage(stderr) {
+  const m = /agy usage: input=(\d+) output=(\d+)/.exec(stderr || "");
+  return m ? { input_tokens: Number(m[1]), output_tokens: Number(m[2]) } : undefined;
+}
+
 function main() {
   const callId = process.pid + "-" + Date.now();
-  const args = process.argv.slice(2);
+  const { remote, args } = parseRemote(process.argv.slice(2));
+  if (remote.host && !remote.cwd) {
+    process.stderr.write("agy-print: --host needs --cwd\n");
+    process.exit(2);
+  }
   const printIdx = args.findIndex((a) => a === "--print" || a === "-p");
-  const head = printIdx === -1 ? "" : cardHead(args[printIdx + 1] || "").replace(/\s+/g, " ").slice(0, 140);
+  const title = printIdx === -1 ? "" : cardHead(args[printIdx + 1] || "").replace(/\s+/g, " ");
+  const head = (remote.host ? `${remote.host}: ${title}` : title).slice(0, 140);
   const modelIdx = args.indexOf("--model");
   const model = modelIdx >= 0 ? (args[modelIdx + 1] || "") : "";
-  const cwd = process.cwd();
+  const cwd = remote.host ? remote.cwd : process.cwd();
 
   logCall({ ev: "start", id: callId, pid: process.pid, ts: new Date().toISOString(), model, cwd, head });
 
@@ -72,16 +114,40 @@ function main() {
     });
   }
 
-  // Keep agy current; a failed update never blocks the call.
-  const upd = spawnSync("agy", ["update"], { stdio: "ignore", timeout: 60000 });
-  if (upd.status !== 0) process.stderr.write("agy-print: agy update failed, running the installed version.\n");
+  let result;
+  if (remote.host) {
+    const promptArg = printIdx === -1 ? "" : args[printIdx + 1] || "";
+    let input = "";
+    let specFile = "";
+    if (promptArg.startsWith("@")) {
+      try {
+        input = fs.readFileSync(promptArg.slice(1), "utf8");
+      } catch (err) {
+        process.stderr.write(`agy-print: cannot read ${promptArg.slice(1)}: ${err.message}\n`);
+        finish(1);
+        process.exit(1);
+      }
+      specFile = `/tmp/agy-spec-${callId}.md`;
+      args[printIdx + 1] = "@" + specFile;
+    }
+    result = spawnSync("ssh", ["-o", "BatchMode=yes", remote.host, remoteScript(remote, args, specFile)], {
+      input,
+      encoding: "utf8",
+      maxBuffer: 100 * 1024 * 1024,
+    });
+    process.stderr.write(result.stderr || "");
+  } else {
+    // Keep agy current; a failed update never blocks the call.
+    const upd = spawnSync("agy", ["update"], { stdio: "ignore", timeout: 60000 });
+    if (upd.status !== 0) process.stderr.write("agy-print: agy update failed, running the installed version.\n");
 
-  const result = spawnSync("agy", [...args, "--output-format", "json"], {
-    stdio: ["inherit", "pipe", "inherit"],
-    encoding: "utf8",
-    maxBuffer: 100 * 1024 * 1024,
-    env: { ...process.env, AGY_LOGGED: "1" },
-  });
+    result = spawnSync("agy", [...args, "--output-format", "json"], {
+      stdio: ["inherit", "pipe", "inherit"],
+      encoding: "utf8",
+      maxBuffer: 100 * 1024 * 1024,
+      env: { ...process.env, AGY_LOGGED: "1" },
+    });
+  }
 
   if (result.error || !result.stdout) {
     process.stderr.write("agy-print: spawn failed or empty output.\n");
@@ -94,7 +160,7 @@ function main() {
     parsed = JSON.parse(result.stdout);
   } catch {
     process.stdout.write(result.stdout);
-    finish(result.status ?? 0);
+    finish(result.status ?? 0, parseUsage(result.stderr));
     process.exit(result.status ?? 0);
   }
 
@@ -107,7 +173,7 @@ function main() {
   process.exit(result.status ?? 0);
 }
 
-module.exports = { rotateCallLog };
+module.exports = { rotateCallLog, parseRemote, remoteScript, parseUsage };
 
 if (require.main === module) {
   main();
