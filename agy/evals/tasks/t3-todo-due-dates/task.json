@@ -1,0 +1,1 @@
+{"tier": 3, "spec": "tight", "title": "Cross-file feature: due dates and priorities in a small CLI, old data must still load", "protected": ["tests/test_cli.py"], "timeout_s": 900}

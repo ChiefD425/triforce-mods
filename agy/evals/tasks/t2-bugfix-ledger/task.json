@@ -1,0 +1,1 @@
+{"tier": 2, "spec": "loose", "title": "Fix a visible bug plus a second, unreported one in the same path", "protected": ["tests/test_ledger.py"]}

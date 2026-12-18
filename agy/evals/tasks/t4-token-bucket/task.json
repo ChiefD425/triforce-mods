@@ -1,0 +1,1 @@
+{"tier": 4, "spec": "tight", "title": "Thread-safe token bucket: atomicity, clock rules, no over-grant under contention"}

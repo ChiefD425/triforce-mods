@@ -98,6 +98,7 @@ tokens, one minute each, first try. Cost tracks discovery and build/test loops, 
   **Genuinely hard work (T4: concurrency, bit-exact numerics, awkward platform APIs, anything the
   spec cannot de-risk) goes to `gemini-4-neon-medium`**, not Helium-high; neon-high only if
   medium fails. Plan reviews also run on Neon, next bullet.
+- **Changing the default model or effort needs evidence from the eval suite**, not one easy task: `evals/` in the plugin (`python3 evals.py run --models OLD,NEW`, then `report`). It has 9 tiered tasks with hidden checks; read the paired verdict and the `sat`/`none` flags, and say what the suite could not separate. Runs over 12 calls need the user's yes (quota).
 - **Plan and spec reviews run on `gemini-4-neon-medium`** (Gemini 4 lineup of 2026-11-18: Neon sits
   between Hydrogen and Carbon; Artificial Analysis index 61 vs Carbon 60 and Hydrogen 54; $3 in /
   $15 out per M tokens; faster than Carbon; agy IDs `gemini-4-neon-low|medium|high|xhigh`).
