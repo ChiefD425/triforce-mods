@@ -17,6 +17,49 @@ The first model in `--models` is the baseline. A run of more than 12 calls needs
 window is small and shared (see SKILL.md on quota). A quota error stops the run and is excluded from the
 scores, not counted as a failure.
 
+## Results
+
+**2026-12-18, agy 1.6.0, all nine tasks, medium effort, 3 repeats each (81 trials, none excluded).**
+Raw trials: [results/2026-12-18-hydrogen-helium-neon.jsonl](results/2026-12-18-hydrogen-helium-neon.jsonl);
+`python3 evals.py report` on that file reproduces the tables.
+
+| Model | Passed | 95% CI | Median tokens | Median time | Tokens per pass |
+|---|---|---|---|---|---|
+| `gemini-4-hydrogen-medium` (baseline) | 27/27 | 88-100% | 29.6k | 38 s | 30.7k |
+| `gemini-helium-medium` | 26/27 | 82-99% | 22.6k | 24 s | 24.3k |
+| `gemini-4-neon-medium` | 26/27 | 82-99% | 31.6k | 72 s | 34.5k |
+
+By tier every model passed all of T1, T3 and T4 (6/6, 6/6, 9/9); T2 was 6/6 for Hydrogen and 5/6 for the
+other two. Paired against Hydrogen, on the 26 pairs both solved:
+
+| | Helium | Neon |
+|---|---|---|
+| Median tokens | x0.81 | x1.06 |
+| Median time | x0.67 | x1.84 |
+| Pass-rate verdict | no detectable difference (1 vs 0 discordant pairs, p=1.0) | same |
+
+**What this shows**
+- Helium does the same work for about 19% fewer tokens in about a third less time than Hydrogen.
+  Neon costs about the same tokens as Hydrogen and takes about 1.8 times as long. Neon's price per token
+  is higher ($3 in / $15 out against $1.50 / $7.50), so its cost gap is wider than the tokens suggest.
+- On correctness the suite could not separate the three. Eight of nine tasks were `sat` (every trial of
+  every model passed), including all three tier 4 tasks.
+
+**What it does not show**
+- Not that the models are equal on hard work: the suite was too easy for them. Tight specs turn hard
+  problems into transcription. "No detectable difference" here means only that large gaps would have shown.
+- The two failures (Neon repeat 1, Helium repeat 2) were both `t2-refactor-pricing`, and both passed every
+  behaviour case; they failed only the structural check "at most 4 `if` statements" (they had 6 and 5).
+  That limit is my heuristic for "tiers live in data", not a behaviour requirement, so treat those as
+  style misses on one task, not evidence about the models.
+- 3 repeats of 9 tasks is 27 trials per model at one effort level. Medium effort only; Neon was not tested
+  at high, which is where it is meant to be used.
+
+**Consequence for the defaults:** Helium stays the default executor on cost and speed with no measured
+loss. The Neon rule (hard tasks and reviews) rests on this suite not testing hard enough, so it is
+unchanged rather than confirmed. Next: add loosely specced, many-file and long-horizon tasks until Hydrogen
+stops passing everything, then rerun with Neon at high.
+
 ## What a task is
 
 `tasks/<id>/`: `task.json` (tier 1-4, `spec` tight or loose, `protected` files the model must not edit),
