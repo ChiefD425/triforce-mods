@@ -473,7 +473,7 @@ const AGY_HUE_OFFSET = 4
 
 /** "gemini-3.8-flash-low" reads "Flash low"; "gemini-4-argon-high" reads "Argon high"; Claude ids go through shortModel. */
 export function agyModel(model: string): string {
-  const g = /gemini-[\d.]+-(flash|pro|argon|hydrogen|neon)(?:-(\w+))?/i.exec(model)
+  const g = /gemini-(?:[\d.]+-)?(flash|pro|argon|hydrogen|helium|neon)(?:-(\w+))?/i.exec(model)
   if (g) {
     const fam = g[1]![0]!.toUpperCase() + g[1]!.slice(1).toLowerCase()
     return g[2] ? `${fam} ${g[2]}` : fam

@@ -132,7 +132,7 @@ if not snapshot_recorded:
         t = final_data["tasks"][0]
         assert t["key"] == "task-pass-1"
         assert t["engine"] == os.path.basename(sys.executable)
-        assert t["model"] == "gemini-4-hydrogen-medium"
+        assert t["model"] == "gemini-helium-medium"
         assert t["status"] == "done", f"Expected status 'done', got {t.get('status')}"
         assert t["verdict"] == "PASS", f"Expected verdict 'PASS', got {t.get('verdict')}"
         assert t["attempts"] == 1

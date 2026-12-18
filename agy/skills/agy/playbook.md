@@ -24,7 +24,7 @@ It reads `GEMINI.md` for instructions, not `CLAUDE.md`.
 
 Edit work (agy must read and write files, so permissions are skipped):
 
-    agy --dangerously-skip-permissions --model gemini-4-hydrogen-medium --output-format json --print-timeout 20m --print "@spec.md"
+    agy --dangerously-skip-permissions --model gemini-helium-medium --output-format json --print-timeout 20m --print "@spec.md"
 
 Plan or review only (no tools; inline the files into the prompt, say "Do not use tools"):
 

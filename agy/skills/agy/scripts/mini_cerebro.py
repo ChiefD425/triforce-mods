@@ -45,7 +45,7 @@ class RunPublisher:
             for idx, t in enumerate(m.get("tasks", [])):
                 key = t["key"]
                 self.task_idx[key] = idx
-                model = t.get("model") or m.get("model_default", "gemini-4-hydrogen-medium")
+                model = t.get("model") or m.get("model_default", "gemini-helium-medium")
                 timeout_s = int(t.get("timeout_s", 900))
                 self.tasks_data.append({
                     "key": key,
@@ -350,7 +350,7 @@ def do_task(m, t, pub=None):
                        check=True, capture_output=True)
     else:
         d.mkdir(parents=True, exist_ok=True)
-    model = t.get("model") or m.get("model_default", "gemini-4-hydrogen-medium")
+    model = t.get("model") or m.get("model_default", "gemini-helium-medium")
     spec, why, ok, t0 = t["spec"], "", False, time.time()
     task_tokens = 0
     task_usage = {k: 0 for k in USAGE_KEYS}

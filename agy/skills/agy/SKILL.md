@@ -14,7 +14,7 @@ Make `--print` calls through this plugin's logging wrapper, so they show in Cere
 project folder. `<wrapper>` is `bin/agy-print.js` in this plugin; write the real full path. The wrapper adds
 `--output-format json` itself.
 
-    node <wrapper> --dangerously-skip-permissions --model gemini-4-hydrogen-<effort> --print-timeout 20m --print "@/path/spec.md" < /dev/null
+    node <wrapper> --dangerously-skip-permissions --model gemini-helium-<effort> --print-timeout 20m --print "@/path/spec.md" < /dev/null
 
 `agy` is Google's Antigravity CLI (successor to Gemini CLI). It reads `GEMINI.md`, not `CLAUDE.md`.
 This file is the rule; `playbook.md` beside it is the how. The swarm runner and its checks are in
@@ -87,13 +87,16 @@ tokens, one minute each, first try. Cost tracks discovery and build/test loops, 
 
 ## Model and effort
 
-- Default model `gemini-4-hydrogen-<effort>` (replaced `gemini-3.8-flash-*` 2026-11-12; Hydrogen
-  also has `xhigh`, unused). Effort is Claude's judgement of that task's difficulty
+- Default model `gemini-helium-<effort>` (Gemini Helium, released 2026-12-18, replaced
+  `gemini-4-hydrogen-*`, which replaced `gemini-3.8-flash-*` 2026-11-12; Helium also has `xhigh`,
+  unused. Same price as Hydrogen, $1.50 in / $7.50 out; the ID has no "4"). Side-by-side on one
+  specced parser task at medium: both passed 30 edge cases, Helium 40 s and 30.9k tokens vs
+  Hydrogen 63 s and 41.7k. One easy task: it shows no regression, not quality on hard work. Effort is Claude's judgement of that task's difficulty
   once it is specced, not a category rule. A good spec makes most work `medium`; `low` for exact
   mechanical edits. Say the choice and why per task. Default by class: mechanical or
   one well-specified transform `low`, coding against a spec or moderate reasoning `medium`.
   **Genuinely hard work (T4: concurrency, bit-exact numerics, awkward platform APIs, anything the
-  spec cannot de-risk) goes to `gemini-4-neon-medium`**, not Hydrogen-high; neon-high only if
+  spec cannot de-risk) goes to `gemini-4-neon-medium`**, not Helium-high; neon-high only if
   medium fails. Plan reviews also run on Neon, next bullet.
 - **Plan and spec reviews run on `gemini-4-neon-medium`** (Gemini 4 lineup of 2026-11-18: Neon sits
   between Hydrogen and Carbon; Artificial Analysis index 61 vs Carbon 60 and Hydrogen 54; $3 in /
@@ -105,7 +108,7 @@ tokens, one minute each, first try. Cost tracks discovery and build/test loops, 
   (`gemini-4-carbon-*`, `gemini-4-argon-*`). Neon replaces Argon here, so don't use Argon. Neon beats
   Carbon on quality and speed: use Carbon only for the hardest long-horizon or deep-research job Neon
   fell short on, and ask the user first.
-- Escalate implementation from Hydrogen to `gemini-4-neon-medium` only if Hydrogen is visibly struggling on
+- Escalate implementation from Helium to `gemini-4-neon-medium` only if Helium is visibly struggling on
   that task. (`gemini-3.1-pro-high` is gone from `agy models`.)
 - agy also serves `claude-sonnet-5-5-*` and `claude-opus-5-5-*` on a separate, small quota: two
   Sonnet-medium calls (79k + 45k tokens) used 22% of its 5-hour and 11% of its weekly window. They are
@@ -127,7 +130,7 @@ Calls that bypass them (`-c` / `--continue`) do not update: run `agy update` fir
 
 Edit work (agy reads and writes files), stdin closed:
 
-    agy --dangerously-skip-permissions --model gemini-4-hydrogen-<effort> --output-format json --print-timeout 20m --print "@C:\path\spec.md" < NUL
+    agy --dangerously-skip-permissions --model gemini-helium-<effort> --output-format json --print-timeout 20m --print "@C:\path\spec.md" < NUL
 
 `--output-format json` prints one JSON object at the end (`status`, `response`, `usage` with input,
 output, thinking and cache-read tokens). Always pass it: it is the only way to see where tokens went.

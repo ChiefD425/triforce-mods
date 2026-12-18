@@ -19,6 +19,7 @@ test('agyModel shortens Gemini and Claude ids', () => {
   expect(agyModel('gemini-4-argon-high')).toBe('Argon high')
   expect(agyModel('gemini-4-hydrogen-low')).toBe('Hydrogen low')
   expect(agyModel('gemini-4-neon-xhigh')).toBe('Neon xhigh')
+  expect(agyModel('gemini-helium-medium')).toBe('Helium medium')
   expect(agyModel('claude-sonnet-5-5-medium')).toBe('Sonnet 5.5')
   expect(agyModel('something-else')).toBe('something-else')
 })
