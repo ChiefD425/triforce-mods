@@ -17,6 +17,62 @@ DEFAULT_CMD = [AGY, "--dangerously-skip-permissions", "--model", "{model}", "{en
                "--output-format", "json", "--print-timeout", "20m", "--print", "{spec}"]
 USAGE_KEYS = ("input", "output", "thinking", "cache_read")
 HEARTBEAT_S = float(os.environ.get("CEREBRO_HEARTBEAT_S", 20))
+EVENTS_MAX = 200
+CHECK_LINES = 20
+FILES_MAX = 20
+_QUOTA_RE = re.compile(r"(?i)individual quota reached|quota (?:has been |was |is )?(?:reached|exhausted|exceeded)")
+
+
+def task_title(t):
+    if not isinstance(t, dict):
+        return ""
+    title = t.get("title")
+    if isinstance(title, str) and title.strip():
+        s = title
+    else:
+        spec = t.get("spec")
+        if not isinstance(spec, str) or spec.lstrip().startswith("@"):
+            return ""
+        s = next((line for line in spec.splitlines() if line.strip()), "")
+    s = re.sub(r"^\s*(\[[^\]]*\]\s*)+", "", s)
+    return " ".join(s.split())[:140]
+
+
+def str_list(v):
+    return [x for x in v if isinstance(x, str)] if isinstance(v, list) else []
+
+
+def parse_numstat(text):
+    out = []
+    try:
+        for line in str(text or "").splitlines():
+            parts = line.split("\t", 2)
+            if len(parts) != 3 or not parts[2]:
+                continue
+            add_s, del_s, path = parts
+            try:
+                add = 0 if add_s == "-" else int(add_s)
+                delete = 0 if del_s == "-" else int(del_s)
+            except ValueError:
+                continue
+            out.append({"path": path, "add": add, "del": delete})
+    except Exception:
+        pass
+    return out
+
+
+def quota_hit(rc, out, tokens, resp):
+    if rc == 0 or rc == 124:
+        return False
+    return bool(_QUOTA_RE.search((out or "")[-2000:]) or (rc == 3 and tokens < 10000 and not resp))
+
+
+def last_line(text):
+    for line in reversed(str(text).splitlines()):
+        s = line.strip()
+        if s:
+            return s[:200]
+    return ""
 
 
 class RunPublisher:
@@ -40,6 +96,9 @@ class RunPublisher:
             self.finished = False
 
             engine_name = os.path.basename(m["engine_cmd"][0]) if m.get("engine_cmd") else "agy"
+            wd = pathlib.Path(os.path.expanduser(m.get("workdir") or ""))
+            self.events = []
+            self.event_seq = 0
             self.tasks_data = []
             self.task_idx = {}
             for idx, t in enumerate(m.get("tasks", [])):
@@ -49,15 +108,25 @@ class RunPublisher:
                 timeout_s = int(t.get("timeout_s", 900))
                 self.tasks_data.append({
                     "key": key,
+                    "title": task_title(t),
+                    "owns": str_list(t.get("owns")),
+                    "group": t["group"] if isinstance(t.get("group"), str) else "",
                     "engine": engine_name,
                     "model": model,
                     "status": "queued",
+                    "phase": "",
                     "attempts": 0,
                     "start_time": None,
                     "end_time": None,
+                    "attempt_start": None,
                     "timeout_s": timeout_s,
                     "verdict": "",
                     "check_output_tail": [],
+                    "check_output": [],
+                    "files": [],
+                    "files_total": 0,
+                    "taskdir": str(wd / key),
+                    "log": str(wd / "logs" / f"{key}.log"),
                     "tokens": 0,
                     "usage": {k: 0 for k in USAGE_KEYS},
                 })
@@ -108,10 +177,61 @@ class RunPublisher:
         except Exception:
             pass
 
+    def _add_event(self, key, kind, attempt=0, text=""):
+        self.event_seq += 1
+        self.events.append({
+            "seq": self.event_seq,
+            "t": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "key": key,
+            "kind": kind,
+            "attempt": attempt,
+            "text": str(text)[:200],
+        })
+        if len(self.events) > EVENTS_MAX:
+            self.events = self.events[-EVENTS_MAX:]
+
+    def task_event(self, key, kind, attempt=0, text=""):
+        if not self.enabled:
+            return
+        try:
+            with self.lock:
+                self._add_event(key, kind, attempt, text)
+            self.publish()
+        except Exception:
+            pass
+
+    def task_checking(self, key, attempt):
+        if not self.enabled:
+            return
+        try:
+            with self.lock:
+                idx = self.task_idx.get(key)
+                if idx is not None:
+                    self.tasks_data[idx]["phase"] = "checking"
+                self._add_event(key, "check", attempt)
+            self.publish()
+        except Exception:
+            pass
+
+    def task_files(self, key, files):
+        if not self.enabled:
+            return
+        try:
+            with self.lock:
+                idx = self.task_idx.get(key)
+                if idx is not None:
+                    self.tasks_data[idx]["files"] = files[:FILES_MAX]
+                    self.tasks_data[idx]["files_total"] = len(files)
+        except Exception:
+            pass
+
     def start(self):
         if not self.enabled:
             return
         try:
+            with self.lock:
+                n = len(self.tasks_data)
+                self._add_event("", "run-start", 0, "1 task" if n == 1 else f"{n} tasks")
             self.publish()
             self.heartbeat_thread = threading.Thread(target=self._heartbeat_worker, daemon=True)
             self.heartbeat_thread.start()
@@ -127,6 +247,9 @@ class RunPublisher:
             with self.lock:
                 self.state = "done"
                 self.finished = True
+                p = sum(1 for td in self.tasks_data if td["verdict"] == "PASS")
+                f = sum(1 for td in self.tasks_data if td["verdict"] == "FAIL")
+                self._add_event("", "run-end", 0, f"{p} passed, {f} failed")
             self.publish()
         except Exception:
             pass
@@ -144,9 +267,13 @@ class RunPublisher:
                 if idx is not None:
                     td = self.tasks_data[idx]
                     td["status"] = "running"
+                    td["phase"] = "working"
                     td["attempts"] = attempt
+                    now = time.time()
                     if td["start_time"] is None:
-                        td["start_time"] = time.time()
+                        td["start_time"] = now
+                    td["attempt_start"] = now
+                self._add_event(key, "start" if attempt == 1 else "retry", attempt)
             self.publish()
         except Exception:
             pass
@@ -160,6 +287,7 @@ class RunPublisher:
                 if idx is not None:
                     td = self.tasks_data[idx]
                     td["status"] = "done" if ok else "failed"
+                    td["phase"] = ""
                     td["verdict"] = "PASS" if ok else "FAIL"
                     td["attempts"] = attempts
                     td["end_time"] = time.time()
@@ -167,9 +295,13 @@ class RunPublisher:
                         td["start_time"] = td["end_time"]
                     if ok:
                         td["check_output_tail"] = []
+                        td["check_output"] = []
                     else:
                         lines = [line.strip() for line in str(why).splitlines() if line.strip()]
                         td["check_output_tail"] = lines[-5:] if lines else []
+                        raw_lines = [line.rstrip()[:200] for line in str(why).splitlines() if line.strip()]
+                        td["check_output"] = raw_lines[-CHECK_LINES:] if raw_lines else []
+                self._add_event(key, "pass" if ok else "fail", attempts, "" if ok else last_line(why))
             self.publish()
         except Exception:
             pass
@@ -211,14 +343,24 @@ class RunPublisher:
 
             tasks.append({
                 "key": td["key"],
+                "title": td["title"],
+                "owns": td["owns"],
+                "group": td["group"],
                 "engine": td["engine"],
                 "model": td["model"],
                 "status": td["status"],
+                "phase": td["phase"],
                 "attempts": td["attempts"],
                 "elapsed_s": elapsed,
+                "attempt_elapsed_s": int(now - td["attempt_start"]) if td["status"] == "running" and td["attempt_start"] else 0,
                 "timeout_s": td["timeout_s"],
                 "verdict": td["verdict"],
                 "check_output_tail": td["check_output_tail"],
+                "check_output": td["check_output"],
+                "files": td["files"],
+                "files_total": td["files_total"],
+                "taskdir": td["taskdir"],
+                "log": td["log"],
                 "tokens": td["tokens"],
                 "usage": dict(td["usage"]),
             })
@@ -234,6 +376,7 @@ class RunPublisher:
             "finished": self.finished,
             "tokens": sum(t["tokens"] for t in tasks),
             "usage": {k: sum(t["usage"][k] for t in tasks) for k in USAGE_KEYS},
+            "events": [dict(e) for e in self.events],
             "tasks": tasks,
         }
 
@@ -379,6 +522,8 @@ def do_task(m, t, pub=None):
                 except Exception:
                     pass
         task_tokens += tok
+        if pub and quota_hit(rc, out, tok, resp):
+            pub.task_event(t["key"], "quota", attempt, "the model's quota is used up")
         with open(wd / "logs" / f"{t['key']}.log", "a", encoding="utf-8") as f:
             if detail or resp is not None or tok > 0:
                 body = resp if (resp and resp.endswith("\n")) else (resp + "\n" if resp else "")
@@ -390,11 +535,19 @@ def do_task(m, t, pub=None):
         missing = [x for x in t.get("expect_files", []) if not (d / x).is_file() or (d / x).stat().st_size == 0]
         if rc == 124:  # killed on timeout: a worker that never finished is a FAIL whatever the check says
             why = f"worker timed out after {t.get('timeout_s', 900)}s"
+            if pub:
+                pub.task_event(t["key"], "timeout", attempt, why)
         elif missing:
             why = f"expected files missing or empty: {missing}. Worker output tail: {out[-500:] or '(empty)'}"
+            if pub:
+                pub.task_event(t["key"], "missing", attempt, f"{missing}")
         else:
+            if pub:
+                pub.task_checking(t["key"], attempt)
             crc, cout = run(t["check"].replace("{cerebro_dir}", HERE), d, 300, shell=True)
             ok, why = crc == 0, cout
+            if not ok and pub:
+                pub.task_event(t["key"], "check-failed", attempt, last_line(why))
         if ok:
             break
         spec = t["spec"] + f"\n\nYour previous attempt FAILED verification. Check output:\n{why[-2000:]}\nFix the cause and finish."
@@ -402,6 +555,10 @@ def do_task(m, t, pub=None):
         subprocess.run(["git", "-C", str(d), "add", "-N", "."], capture_output=True)
         patch = subprocess.run(["git", "-C", str(d), "diff", "HEAD"], capture_output=True, text=True, encoding="utf-8", errors="replace").stdout
         (wd / f"{t['key']}.patch").write_text(patch, encoding="utf-8")
+        numstat = subprocess.run(["git", "-C", str(d), "diff", "--numstat", "--no-renames", "HEAD"],
+                                 capture_output=True, text=True, encoding="utf-8", errors="replace").stdout
+        if pub:
+            pub.task_files(t["key"], parse_numstat(numstat))
     if pub:
         try:
             pub.task_finished(t["key"], ok=ok, attempts=attempt, why=why)

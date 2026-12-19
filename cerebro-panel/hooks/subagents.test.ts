@@ -311,7 +311,10 @@ test('Hook integration for Agent tool and Pane render', async ($, on) => {
   })
 
   expect(await ui.find({ text: /Claude subagents/ })).toBeDefined()
+  await ui.press({ key: 'fold-subs' })
   expect(await ui.find({ text: /Review the guard/ })).toBeDefined()
+  const key = /row-sub:[^"]+/.exec(JSON.stringify(await ui.drawn()))![0]
+  await ui.press({ key })
   expect(await ui.find({ text: /code-reviewer/ })).toBeDefined()
 })
 

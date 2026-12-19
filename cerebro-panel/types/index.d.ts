@@ -1,5 +1,8 @@
 export type Usage = { input: number; output: number; thinking: number; cacheRead: number }
 
+export type ChangedFile = { path: string; add: number; del: number }
+export type RunEvent = { seq: number; atMs: number; key: string; kind: string; attempt: number; text: string }
+
 export type TaskView = {
   key: string
   taskdir: string
@@ -13,6 +16,15 @@ export type TaskView = {
   failNote: string
   tokens: number
   usage: Usage
+  title?: string
+  owns?: string[]
+  group?: string
+  phase?: string
+  attemptElapsedS?: number
+  log?: string
+  files?: ChangedFile[]
+  filesTotal?: number
+  checkOutput?: string[]
 }
 
 export type RunView = {
@@ -28,6 +40,9 @@ export type RunView = {
   tasks: TaskView[]
   tokens: number
   usage: Usage
+  events?: RunEvent[]
+  /** When the run file was last written; a live runner writes every 20 s. */
+  updatedAtMs?: number
 }
 
 export type DirectCall = {
@@ -39,6 +54,7 @@ export type DirectCall = {
   elapsedS: number
   inputTokens: number
   outputTokens: number
+  startedAtMs?: number
 }
 
 export type SubagentView = {
@@ -68,6 +84,8 @@ export type SubagentView = {
   hue?: number
   /** Plain words for the subagent's last 4 tool calls, oldest first; the last one is `now`. */
   recent?: string[]
+  /** When the subagent last started a tool call or finished a model request. */
+  lastAtMs?: number
 }
 
 declare module 'claude-code' {
@@ -83,6 +101,7 @@ declare module 'claude-code' {
       subagentsVersion: number
       quotaVersion: number
       planVersion: number
+      view: { tab: string; sel: string; only: string; problems: boolean; open: string[]; seen: string[] }
     }
   }
 }

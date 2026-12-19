@@ -115,6 +115,14 @@ A single task is just a one-task manifest, so use it for single tasks too.
 
 mini_cerebro publishes live run files to `runs_dir` (default `~/.cerebro/runs`) as `<runs_dir>/<run_id>.json`. The file tracks run state, task statuses, attempts, elapsed time, pass/fail counts, and failure tails so the `cerebro-panel` mod can poll and visualize active swarms. Updates are written atomically at start, on task state changes, at completion, and every 20 seconds via a background heartbeat. Publishing is advisory and never fails a swarm. Each task and run also carries `tokens` and a `usage` split (input, output, thinking, cache_read), parsed from agy's `--output-format json` output; the panel shows them in its token cards.
 
+Each run file also carries an activity log, `events` (the last 200: start, check, check-failed, retry, timeout, missing,
+quota, pass, fail), and per task `phase` (`working` or `checking`), `attempt_elapsed_s`, `files` (lines changed per
+file, worktree runs only), `check_output` and `log`. The panel's Board, detail view and warnings read these.
+
+Three optional task fields describe the work to the panel and change nothing in the run: `title` (the goal in a few
+words; without it the first line of the spec is used), `owns` (list of the files the worker may touch) and `group`
+(kept in the run file, not drawn yet). Set `title` and `owns` on every task.
+
 ### Turning a request into a swarm
 
 1. **Decompose into independent tasks.** If two tasks must touch the same file, they are not

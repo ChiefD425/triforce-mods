@@ -6,20 +6,15 @@ import {
   buildDirectCalls,
   formatTokens,
   formatUsage,
-  isDoneCollapsedFor,
   isFinishedTask,
-  isRunCollapsed,
   parseEtime,
   resolveSessionStart,
   selectSessionRuns,
   sessionTokens,
   sessionUsage,
-  setQuotaForTest,
-  setModuleStateForTest,
   toRunView,
   toTaskView,
   toUsage,
-  toggleDoneCollapsed,
 } from './register'
 import { formatReset, parseQuota } from './quota'
 import type { DirectCall, RunView, TaskView } from '../types'
@@ -403,46 +398,6 @@ test('sessionTokens: runs before start excluded, runs after included, direct cal
   expect(sessionTokens(runs, calls, sessionStart)).toBe(3700)
 })
 
-test('collapsing run A leaves run B expanded', () => {
-  const runA = { runId: 'run-a', state: 'live' } as RunView
-  const runB = { runId: 'run-b', state: 'live' } as RunView
-
-  setModuleStateForTest([runA, runB], [], false)
-  expect(isDoneCollapsedFor('run-a')).toBe(false)
-  expect(isDoneCollapsedFor('run-b')).toBe(false)
-
-  toggleDoneCollapsed('run-a')
-  expect(isDoneCollapsedFor('run-a')).toBe(true)
-  expect(isDoneCollapsedFor('run-b')).toBe(false)
-})
-
-test('toggling run A twice restores it', () => {
-  const runA = { runId: 'run-a', state: 'live' } as RunView
-
-  setModuleStateForTest([runA], [], false)
-  expect(isDoneCollapsedFor('run-a')).toBe(false)
-
-  toggleDoneCollapsed('run-a')
-  expect(isDoneCollapsedFor('run-a')).toBe(true)
-
-  toggleDoneCollapsed('run-a')
-  expect(isDoneCollapsedFor('run-a')).toBe(false)
-})
-
-
-test('setModuleStateForTest source compatibility with doneCollapsed', () => {
-  const runA = { runId: 'run-a', state: 'live' } as RunView
-  const runB = { runId: 'run-b', state: 'live' } as RunView
-
-  setModuleStateForTest([runA, runB], [], true)
-  expect(isDoneCollapsedFor('run-a')).toBe(true)
-  expect(isDoneCollapsedFor('run-b')).toBe(true)
-
-  setModuleStateForTest([runA, runB], [], false)
-  expect(isDoneCollapsedFor('run-a')).toBe(false)
-  expect(isDoneCollapsedFor('run-b')).toBe(false)
-})
-
 test('buildDirectCalls: Windows-format ps text containing quoted agy.exe row (live bare call, model and head parsed)', () => {
   const ps = `  PID  PPID ELAPSED COMMAND
   200     1      45 "C:\\Users\\user\\AppData\\Local\\agy\\bin\\agy.exe" --dangerously-skip-permissions --model gemini-3.8-flash-low --print do the thing
@@ -615,17 +570,8 @@ test('mounts pane with live run containing queued tasks', async ($, on) => {
     props: paneProps,
   })
 
-  const queuedHeader = await ui.find({ text: /Queued · 3/ })
-  expect(queuedHeader).toBeDefined()
-
-  const queuedKeys = await ui.find({ text: /task-queued-a, task-queued-b, task-queued-c/ })
-  expect(queuedKeys).toBeDefined()
-
-  const finishedHeader = await ui.find({ text: /Finished · 1/ })
-  expect(finishedHeader).toBeDefined()
-
-  const finishedFour = await ui.find({ text: /Finished · 4/ })
-  expect(finishedFour).toBeUndefined()
+  expect(await ui.find({ text: /Queued · 3: task-queued-a, task-queued-b, task-queued-c/ })).toBeDefined()
+  expect(await ui.find({ text: /1 of 6 done/ })).toBeDefined()
 })
 
 const exampleUsage = { input: 105788, output: 2309, thinking: 955, cacheRead: 129180 }
@@ -936,68 +882,6 @@ test('selectSessionRuns treats a stale live run as finished', () => {
   expect(result.map(r => r.runId)).toEqual(['E', 'D', 'F'])
 })
 
-test('isRunCollapsed defaults and toggles', () => {
-  const liveRun: RunView = {
-    runId: 'run-live',
-    runName: 'Live Run',
-    state: 'live',
-    startedAt: new Date().toISOString(),
-    elapsedS: 10,
-    pass: 0,
-    fail: 0,
-    isFinished: false,
-    isStale: false,
-    tasks: [],
-    tokens: 0,
-  }
-  const newestFinishedRun: RunView = {
-    runId: 'run-newest-finished',
-    runName: 'Newest Finished Run',
-    state: 'finished',
-    startedAt: new Date().toISOString(),
-    elapsedS: 10,
-    pass: 1,
-    fail: 0,
-    isFinished: true,
-    isStale: false,
-    tasks: [],
-    tokens: 0,
-  }
-  const otherFinishedRun: RunView = {
-    runId: 'run-other-finished',
-    runName: 'Other Finished Run',
-    state: 'finished',
-    startedAt: new Date().toISOString(),
-    elapsedS: 10,
-    pass: 1,
-    fail: 0,
-    isFinished: true,
-    isStale: false,
-    tasks: [],
-    tokens: 0,
-  }
-
-  const toggled = new Set<string>()
-
-  // live run -> false
-  expect(isRunCollapsed(liveRun, newestFinishedRun.runId, toggled)).toBe(false)
-
-  // finished run whose runId equals newestFinishedRunId -> false
-  expect(isRunCollapsed(newestFinishedRun, newestFinishedRun.runId, toggled)).toBe(false)
-
-  // another finished run -> true
-  expect(isRunCollapsed(otherFinishedRun, newestFinishedRun.runId, toggled)).toBe(true)
-
-  // with that other run's id in `toggled` -> false
-  toggled.add(otherFinishedRun.runId)
-  expect(isRunCollapsed(otherFinishedRun, newestFinishedRun.runId, toggled)).toBe(false)
-
-  // with the newest run's id in `toggled` -> true
-  toggled.clear()
-  toggled.add(newestFinishedRun.runId)
-  expect(isRunCollapsed(newestFinishedRun, newestFinishedRun.runId, toggled)).toBe(true)
-})
-
 test('pane lists all six finished runs', async ($, on) => {
   mock.store(on, {})
   mock.env(on, { USERPROFILE: 'C:/Users/user', OS: 'Windows_NT' })
@@ -1041,10 +925,10 @@ test('pane lists all six finished runs', async ($, on) => {
   for (let n = 1; n <= 6; n++) {
     expect(await ui.find({ text: new RegExp(`Run ${n}`) }), `Run ${n}`).toBeDefined()
   }
-  // The newest run starts expanded; older finished runs start collapsed to their cards.
+  expect(await ui.find({ text: /r6-t1/ })).toBeUndefined()
+  await ui.press({ key: 'run:run-6' })
   expect(await ui.find({ text: /r6-t1/ })).toBeDefined()
   expect(await ui.find({ text: /r1-t1/ })).toBeUndefined()
-  expect(await ui.find({ text: /\+\d+ more/ })).toBeUndefined()
 })
 
 test('quota cards show reset times in a narrow pane', async ($, on) => {

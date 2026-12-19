@@ -39,9 +39,10 @@ import {
   noteTurnStep,
   recordFinish,
   recordStart,
-  subagentTokens,
 } from './subagents'
-import { AgyCard, agyItemFromCall, agyItemFromTask, GEMINI, KEEP_FINISHED, SubagentCards } from './cards'
+import { Board, Detail, Header, Members, Overview } from './views'
+import type { Tab } from './views'
+import { buildAlerts, buildFeed, buildRows, openAlerts, statusText } from './members'
 import {
   asUsed,
   claudeQuotaFrom,
@@ -149,12 +150,12 @@ const autoOpenedForAtom = atom({ plugin: 'cerebro-panel', key: 'autoOpenedFor' }
 const pollAtom = atom({ plugin: 'cerebro-panel', key: 'poll' } as const, { at: 0, files: 0, error: '', runsDir: '' })
 const subagentsVersionAtom = atom({ plugin: 'cerebro-panel', key: 'subagentsVersion' } as const, 0)
 const quotaVersionAtom = atom({ plugin: 'cerebro-panel', key: 'quotaVersion' } as const, 0)
+const NO_VIEW = { tab: 'overview', sel: '', only: '', problems: false, open: [] as string[], seen: [] as string[] }
+const viewAtom = atom({ plugin: 'cerebro-panel', key: 'view' } as const, NO_VIEW)
 
 // Module-level variables
 let latestRuns: RunView[] = []
 let latestDirectCalls: DirectCall[] = []
-let toggledRuns = new Set<string>()
-const expandedLists = new Set<string>()
 let latestRunsDir = ''
 let subagents: SubagentView[] = []
 let subagentSessionId = ''
@@ -167,53 +168,8 @@ let quotaFailing = false
 export function setSubagentsForTest(list: SubagentView[]): void { subagents = list }
 export function setQuotaForTest(q: Quota | null): void { latestQuota = q }
 
-export function isRunCollapsed(run: RunView, newestFinishedRunId: string, toggled: Set<string>): boolean {
-  const defaultCollapsed = (run.state !== 'live' || Boolean(run.isStale)) && run.runId !== newestFinishedRunId
-  return defaultCollapsed !== toggled.has(run.runId)
-}
-
-export function toggleDoneCollapsed(runId: string): void {
-  if (toggledRuns.has(runId)) {
-    toggledRuns.delete(runId)
-  } else {
-    toggledRuns.add(runId)
-  }
-}
-
-export function isDoneCollapsedFor(runId: string): boolean {
-  const run = latestRuns.find(r => r.runId === runId)
-  const newestFinishedRun = latestRuns.find(r => r.state !== 'live' || r.isStale)
-  const newestFinishedRunId = newestFinishedRun?.runId ?? ''
-  if (!run) {
-    return toggledRuns.has(runId)
-  }
-  return isRunCollapsed(run, newestFinishedRunId, toggledRuns)
-}
-
 // Module-level cache: file name -> { mtimeMs, view }
 const runCache = new Map<string, { mtimeMs: number; view: RunView }>()
-
-export function setModuleStateForTest(
-  runs: RunView[],
-  directCalls: DirectCall[] = [],
-  doneCollapsed = false,
-  runsDir = '',
-): void {
-  latestRuns = runs
-  latestDirectCalls = directCalls
-  latestRunsDir = runsDir
-  toggledRuns = new Set()
-  if (doneCollapsed) {
-    const newestFinishedRun = runs.find(r => r.state !== 'live' || r.isStale)
-    const newestFinishedRunId = newestFinishedRun?.runId ?? ''
-    for (const run of runs) {
-      const defaultCollapsed = (run.state !== 'live' || Boolean(run.isStale)) && run.runId !== newestFinishedRunId
-      if (!defaultCollapsed) {
-        toggledRuns.add(run.runId)
-      }
-    }
-  }
-}
 
 export function selectSessionRuns(views: RunView[], sinceMs: number): RunView[] {
   // Newest attempt wins: drop a run file whose every task key reappears in a newer file of the same run name.
@@ -401,6 +357,7 @@ export function buildDirectCalls(
           elapsedS: childRow.etimes,
           inputTokens: 0,
           outputTokens: 0,
+          startedAtMs: tsMs(start.ts),
         })
       }
     }
@@ -438,6 +395,7 @@ export function buildDirectCalls(
       elapsedS: row.etimes,
       inputTokens: 0,
       outputTokens: 0,
+      startedAtMs: nowMs - row.etimes * 1000,
     })
   }
 
@@ -463,6 +421,7 @@ export function buildDirectCalls(
           elapsedS,
           inputTokens: typeof end.inputTokens === 'number' ? end.inputTokens : 0,
           outputTokens: typeof end.outputTokens === 'number' ? end.outputTokens : 0,
+          startedAtMs: startTs,
         },
         startTs,
       })
@@ -479,6 +438,7 @@ export function buildDirectCalls(
             elapsedS: Math.round(ageMs / 1000),
             inputTokens: 0,
             outputTokens: 0,
+            startedAtMs: startTs,
           },
           startTs,
         })
@@ -493,52 +453,6 @@ export function buildDirectCalls(
     .map(item => item.call)
 
   return [...liveCalls, ...recentPast].filter(c => !cerebroDirs.has(c.cwd))
-}
-
-const CHIP_PALETTE = {
-  green: { bg: '#1f3a2a', fg: '#7ee787' },
-  red: { bg: '#3d1f26', fg: '#ff9bab' },
-  yellow: { bg: '#3a321a', fg: '#e3b341' },
-  gray: { bg: '#2a2f36', fg: '#9da7b3' },
-  blue: { bg: '#1b2f4a', fg: '#79c0ff' },
-} as const
-
-type ChipTone = keyof typeof CHIP_PALETTE
-
-function chip(label: string, tone: ChipTone, TextComponent: any) {
-  const { bg, fg } = CHIP_PALETTE[tone]
-  return (
-    <TextComponent backgroundColor={bg} color={fg} bold>
-      {' ' + label + ' '}
-    </TextComponent>
-  )
-}
-
-function parseModelTier(model: string): { tier: string; modelName: string; color: string } {
-  const parts = model.split('-')
-  const last = parts[parts.length - 1] ?? ''
-  if (['low', 'medium', 'high', 'xhigh', 'max'].includes(last)) {
-    const modelName = parts.slice(0, -1).join('-')
-    let color = 'white'
-    if (last === 'low') color = 'green'
-    else if (last === 'medium') color = 'cyan'
-    else if (last === 'high') color = 'yellow'
-    else if (last === 'xhigh' || last === 'max') color = 'red'
-    return { tier: last, modelName, color }
-  }
-  return { tier: '', modelName: model, color: 'gray' }
-}
-
-function formatElapsed(sec: number): string {
-  const total = Math.max(0, Math.floor(sec))
-  const m = Math.floor(total / 60)
-  const s = total % 60
-  const h = Math.floor(m / 60)
-  if (h > 0) {
-    const remM = m % 60
-    return `${h}:${String(remM).padStart(2, '0')}:${String(s).padStart(2, '0')}`
-  }
-  return `${m}:${String(s).padStart(2, '0')}`
 }
 
 export function formatTokens(n: number): string {
@@ -629,6 +543,23 @@ export function toTaskView(t: any): TaskView {
     failNote: extractFailNote(t.check_output_tail),
     tokens: typeof t.tokens === 'number' ? t.tokens : 0,
     usage: toUsage(t.usage),
+    title: typeof t.title === 'string' ? t.title : '',
+    group: typeof t.group === 'string' ? t.group : '',
+    phase: typeof t.phase === 'string' ? t.phase : '',
+    log: typeof t.log === 'string' ? t.log : '',
+    owns: Array.isArray(t.owns) ? t.owns.filter((x: unknown): x is string => typeof x === 'string') : [],
+    checkOutput: Array.isArray(t.check_output) ? t.check_output.filter((x: unknown): x is string => typeof x === 'string') : [],
+    attemptElapsedS: typeof t.attempt_elapsed_s === 'number' ? t.attempt_elapsed_s : 0,
+    filesTotal: typeof t.files_total === 'number' ? t.files_total : 0,
+    files: Array.isArray(t.files)
+      ? t.files
+          .filter((f: any) => f !== null && typeof f === 'object' && typeof f.path === 'string')
+          .map((f: any) => ({
+            path: f.path as string,
+            add: typeof f.add === 'number' ? f.add : 0,
+            del: typeof f.del === 'number' ? f.del : 0,
+          }))
+      : [],
   }
 }
 
@@ -648,6 +579,19 @@ export function toRunView(parsed: any, mtimeMs: number, nowMs: number): RunView 
     tasks: Array.isArray(parsed.tasks) ? parsed.tasks.map(toTaskView) : [],
     tokens: typeof parsed.tokens === 'number' ? parsed.tokens : 0,
     usage: toUsage(parsed.usage),
+    updatedAtMs: mtimeMs,
+    events: Array.isArray(parsed.events)
+      ? parsed.events
+          .filter((e: any) => e !== null && typeof e === 'object')
+          .map((e: any) => ({
+            seq: typeof e.seq === 'number' ? e.seq : 0,
+            atMs: Date.parse(String(e.t)) || 0,
+            key: typeof e.key === 'string' ? e.key : '',
+            kind: typeof e.kind === 'string' ? e.kind : '',
+            text: typeof e.text === 'string' ? e.text : '',
+            attempt: typeof e.attempt === 'number' ? e.attempt : 0,
+          }))
+      : [],
   }
 }
 
@@ -850,16 +794,11 @@ async function pollRuns($: EngineInterface): Promise<void> {
     const forceNow = runsChanged || directCallsChanged ? nowMs : undefined
     await recordPoll($, jsonFilesCount, '', forceNow)
 
-    // Status bar update
-    const nRuns = latestRuns.length
-    const mCalls = latestDirectCalls.length
-    const hasLiveRun = latestRuns.some(r => r.state === 'live' && !r.isStale)
-    const hasLiveCall = latestDirectCalls.some(c => c.state === 'live')
-    if (nRuns + mCalls > 0 && (hasLiveRun || hasLiveCall)) {
-      await $.ui.status(`cerebro: ${nRuns} runs, ${mCalls} agy calls`)
-    } else {
-      await $.ui.status(undefined)
-    }
+    // Status bar: live work and whatever still needs the user
+    const { seen } = await read($, viewAtom)
+    const waiting = openAlerts(buildAlerts(latestRuns, latestDirectCalls, subagents, nowMs), seen)
+    const text = statusText(buildRows(latestRuns, latestDirectCalls, subagents, nowMs), waiting.length)
+    await $.ui.status(text ? `cerebro: ${text}` : undefined)
   } catch (err) {
     try {
       await recordPoll($, jsonFilesCount, String(err).slice(0, 160))
@@ -1058,6 +997,17 @@ function QuotaCard({
   )
 }
 
+/** A line for a spent Gemini window (percent remaining is 0), '' otherwise. */
+export function quotaBanner(fam: QuotaFamily | null, nowMs: number): string {
+  for (const [name, win] of [['5-hour', fam?.fiveHour], ['weekly', fam?.weekly]] as const) {
+    if (win && win.pct <= 0) {
+      const reset = formatReset(win.resetAtMs, nowMs)
+      return `Gemini's ${name} quota is used up${reset ? `, resets ${reset}` : ''}`
+    }
+  }
+  return ''
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await readSwitch($)
@@ -1166,7 +1116,7 @@ export const register: Register = on => {
     if (id) {
       try {
         const before = subagents
-        subagents = noteToolUse(subagents, id, describeTool(e.tool as string, e as unknown as Record<string, unknown>))
+        subagents = noteToolUse(subagents, id, describeTool(e.tool as string, e as unknown as Record<string, unknown>), await $.clock.now())
         if (subagents !== before) void update($, subagentsVersionAtom, n => n + 1)
       } catch {}
     }
@@ -1181,7 +1131,7 @@ export const register: Register = on => {
       if (e.agentId) {
         const before = subagents
         const effort = e.effort === undefined ? '' : String(e.effort)
-        subagents = noteTurnStep(subagents, e.agentId, e.model ?? '', effort, r.usage ?? null)
+        subagents = noteTurnStep(subagents, e.agentId, e.model ?? '', effort, r.usage ?? null, await $.clock.now())
         if (subagents !== before) void update($, subagentsVersionAtom, n => n + 1)
       }
     } catch {}
@@ -1216,332 +1166,124 @@ export const register: Register = on => {
     const { Box, Text, Button } = els
     // Svg draws on desktop, the editor and mobile; the terminal gets glyphs.
     const Svg = e.surface !== 'terminal' && 'Svg' in els ? (els as { Svg: any }).Svg : null
-    const runs = latestRuns
-    const directCalls = latestDirectCalls
+    const E = { Box, Text, Button, Svg }
     const poll = await read($, pollAtom)
-    const toggleList = async (id: string) => {
-      if (!expandedLists.delete(id)) expandedLists.add(id)
-      const now = await $.clock.now()
-      await update($, pollAtom, prev => ({ ...prev, at: now }))
-    }
+    const view = await read($, viewAtom)
+    const nowMs = await $.clock.now()
+    const runs = latestRuns
+    const calls = latestDirectCalls
     const w = Math.max(20, (e.props.bodyColumns || 40) - 3)
     const runsDir = poll.runsDir || latestRunsDir
-    const handoffsBlock =
-      latestHandoffs.length === 0 ? null : (
-        <Box flexDirection="column" marginBottom={1}>
-          <Text bold>{`Handoffs · ${latestHandoffs.length}`}</Text>
-          {latestHandoffs.map((handoff, i) => (
-            <Button
-              key={`handoff-${handoff.name}`}
-              plain
-              label={`${i + 1}  ${handoff.when}  ${handoff.title}`}
-              onPress={async () => {
-                await resumeHandoff($, handoff)
-              }}
-            />
-          ))}
-          <Text dimColor>Press one to put it in the prompt box, or type /cerebro resume [n].</Text>
-          <Text dimColor>{'─'.repeat(w)}</Text>
-        </Box>
-      )
 
-    if (runs.length === 0 && directCalls.length === 0 && subagents.length === 0) {
-      let emptyContent
-      if (poll.error !== '') {
-        emptyContent = <Text color="red">{`poll error: ${poll.error}`}</Text>
-      } else if (poll.at === 0) {
-        emptyContent = <Text dimColor>{`Polling ${runsDir} ...`}</Text>
-      } else if (poll.files > 0) {
-        emptyContent = <Text dimColor>{`Saw ${poll.files} run files, reading...`}</Text>
-      } else {
-        emptyContent = <Text dimColor>No Cerebro run yet. Start one with mini_cerebro.py.</Text>
-      }
-      return (
-        <Box flexDirection="column" width={w} marginLeft={1}>
-          <Box flexDirection="row" gap={1} marginBottom={1}>
-            {showGeminiCard(quotaFailing, !!latestQuota?.gemini) && (
-              <QuotaCard
-                title="Gemini used"
-                fam={asUsed(latestQuota?.gemini ?? null)}
-                nowMs={Date.now()}
-                compact={w < 70}
-                used
-                Box={Box}
-                Text={Text}
-              />
-            )}
-            <QuotaCard
-              title="Claude used"
-              fam={latestClaude}
-              nowMs={Date.now()}
-              compact={w < 70}
-              used
-              Box={Box}
-              Text={Text}
-            />
-          </Box>
-          {emptyContent}
-          {handoffsBlock}
-        </Box>
-      )
+    const rows = buildRows(runs, calls, subagents, nowMs)
+    const alerts = buildAlerts(runs, calls, subagents, nowMs)
+    const waiting = openAlerts(alerts, view.seen)
+    const feed = buildFeed(runs, calls, subagents)
+
+    const setView = (patch: Partial<typeof NO_VIEW>) => update($, viewAtom, v => ({ ...v, ...patch }))
+    const isOpen = (id: string) => view.open.includes(id)
+    const onToggle = (id: string) =>
+      update($, viewAtom, v => ({ ...v, open: v.open.includes(id) ? v.open.filter(x => x !== id) : [...v.open, id] }))
+    // Opening an agent acknowledges its warnings, so they stop counting as "needs you".
+    const onOpen = (id: string) => {
+      const noted = alerts.filter(a => a.rowId === id).map(a => a.id)
+      return update($, viewAtom, v => ({ ...v, sel: id, seen: [...new Set([...v.seen, ...noted])].slice(-200) }))
     }
 
-    const total = sessionTokens(runs, directCalls, sessionStartMs)
-    const sessionUsageText = formatUsage(sessionUsage(runs, sessionStartMs))
-    const sessionRunCount = runs.filter(r => {
-      const t = Date.parse(r.startedAt)
-      return !Number.isNaN(t) && t >= sessionStartMs
-    }).length
+    const handoffs = latestHandoffs.length === 0 ? null : (
+      <Box flexDirection="column" marginBottom={1}>
+        <Text bold>{`Handoffs · ${latestHandoffs.length}`}</Text>
+        {latestHandoffs.map((handoff, i) => (
+          <Button
+            key={`handoff-${handoff.name}`}
+            plain
+            label={`${i + 1}  ${handoff.when}  ${handoff.title}`}
+            onPress={async () => {
+              await resumeHandoff($, handoff)
+            }}
+          />
+        ))}
+        <Text dimColor>Press one to put it in the prompt box, or type /cerebro resume [n].</Text>
+      </Box>
+    )
 
-    const newestFinishedRun = runs.find(r => r.state !== 'live' || r.isStale)
-    const newestFinishedRunId = newestFinishedRun?.runId ?? ''
+    const header = (
+      <Header
+        E={E}
+        w={w}
+        status={statusText(rows, waiting.length)}
+        alertCount={waiting.length}
+        tab={view.tab as Tab}
+        counts={{ board: feed.length, members: rows.length, handoffs: latestHandoffs.length }}
+        onTab={tab => setView({ tab, sel: '' })}
+      />
+    )
 
-    const runsLive = runs.some(r => r.state === 'live' && !r.isStale)
-    const callsLive = directCalls.some(c => c.state === 'live')
-    const subsLive = hasRunningBackground(subagents)
-
-    const sections = [
-      {
-        key: 'runs',
-        live: runsLive,
-        present: runs.length > 0,
-        render: (first: boolean) => {
-          const content = runs.map((run, runIdx) => {
-            // Stale runs are drawn as finished-unknown: dim '○', no running tasks
-            const isStale = run.isStale
-            let runSummaryChip
-            if (isStale) {
-              runSummaryChip = chip('○ stale', 'gray', Text)
-            } else if (run.state === 'live') {
-              runSummaryChip = chip('● running', 'yellow', Text)
-            } else if (run.fail === 0) {
-              runSummaryChip = chip(`✓ ${run.pass} passed`, 'green', Text)
-            } else {
-              runSummaryChip = chip(`✗ ${run.fail} failed`, 'red', Text)
-            }
-
-            const runningTasks = isStale ? [] : run.tasks.filter(t => t.status === 'running')
-            const queuedTasks = isStale ? [] : run.tasks.filter(t => t.status === 'queued')
-            const allFinished = isStale ? run.tasks : run.tasks.filter(isFinishedTask)
-
-            const collapsed = isRunCollapsed(run, newestFinishedRunId, toggledRuns)
-
-            const totalTasks = run.tasks.length
-            const elapsedText = formatElapsed(run.elapsedS)
-
-            return (
-              <Box key={run.runId || `run-${runIdx}`} flexDirection="column" marginBottom={runIdx < runs.length - 1 ? 1 : 0}>
-                {/* Header row */}
-                <Box flexDirection="row" justifyContent="space-between">
-                  <Text bold wrap="truncate-end">
-                    {run.runName}
-                  </Text>
-                  {runSummaryChip}
-                </Box>
-
-                {/* Stat cards row */}
-                {w >= 36 ? (
-                  <Box flexDirection="row" gap={1} marginTop={1}>
-                    <Box borderStyle="round" borderColor="gray" flexGrow={1} paddingX={1} flexDirection="column">
-                      <Text dimColor>Tasks</Text>
-                      <Text bold>{totalTasks}</Text>
-                    </Box>
-                    <Box borderStyle="round" borderColor="gray" flexGrow={1} paddingX={1} flexDirection="column">
-                      <Text dimColor>Pass / Fail</Text>
-                      <Text bold>{`${run.pass}/${run.fail}`}</Text>
-                    </Box>
-                    <Box borderStyle="round" borderColor="gray" flexGrow={1} paddingX={1} flexDirection="column">
-                      <Text dimColor>Time</Text>
-                      <Text bold>{elapsedText}</Text>
-                    </Box>
-                    {run.tokens > 0 && (
-                      <Box borderStyle="round" borderColor="gray" flexGrow={1} paddingX={1} flexDirection="column">
-                        <Text dimColor>Tokens</Text>
-                        <Text bold>{formatTokens(run.tokens)}</Text>
-                        {formatUsage(run.usage) !== '' && (
-                          <Text dimColor wrap="truncate-end">{formatUsage(run.usage)}</Text>
-                        )}
-                      </Box>
-                    )}
-                  </Box>
-                ) : (
-                  <Text dimColor wrap="truncate-end">
-                    {`${totalTasks} tasks · ${run.pass} pass · ${run.fail} fail · ${elapsedText}`}
-                  </Text>
-                )}
-
-                {/* Section Running */}
-                {runningTasks.length > 0 && (
-                  <Box flexDirection="column" marginTop={1}>
-                    <Text dimColor>{`Running · ${runningTasks.length}`}</Text>
-                    {runningTasks.map((task, i) => (
-                      <AgyCard key={`agy-task-${task.key}`} item={agyItemFromTask(task, i)} width={w} tick={Math.floor(Date.now() / 600)} Box={Box} Text={Text} Svg={Svg} />
-                    ))}
-                  </Box>
-                )}
-
-                {/* Rule line between sections if both running and finished exist or rule before finished */}
-                {runningTasks.length > 0 && (queuedTasks.length > 0 || allFinished.length > 0) && (
-                  <Text dimColor>{'─'.repeat(w)}</Text>
-                )}
-
-                {/* Section Queued */}
-                {queuedTasks.length > 0 && (
-                  <Box flexDirection="column" marginTop={runningTasks.length > 0 ? 0 : 1}>
-                    <Text dimColor>{`Queued · ${queuedTasks.length}`}</Text>
-                    <Text dimColor wrap="wrap">
-                      {queuedTasks.map(t => t.key).join(', ')}
-                    </Text>
-                  </Box>
-                )}
-
-                {/* Rule line between Queued and Finished */}
-                {queuedTasks.length > 0 && allFinished.length > 0 && (
-                  <Text dimColor>{'─'.repeat(w)}</Text>
-                )}
-
-                {/* Section Finished */}
-                {allFinished.length > 0 && (
-                  <Box flexDirection="column" marginTop={runningTasks.length > 0 || queuedTasks.length > 0 ? 0 : 1}>
-                    <Button
-                      plain
-                      label={`${collapsed ? '▸' : '▾'} Finished · ${allFinished.length}`}
-                      onPress={async () => {
-                        toggleDoneCollapsed(run.runId)
-                        const now = await $.clock.now()
-                        await update($, pollAtom, prev => ({ ...prev, at: now }))
-                      }}
-                    />
-                    {!collapsed && (
-                      <Box flexDirection="column">
-                        {allFinished.map((task, i) => (
-                          <AgyCard key={`agy-task-${task.key}`} item={agyItemFromTask(task, runningTasks.length + i)} width={w} tick={Math.floor(Date.now() / 600)} Box={Box} Text={Text} Svg={Svg} />
-                        ))}
-                      </Box>
-                    )}
-                  </Box>
-                )}
-              </Box>
-            )
-          })
-          return first ? content : <Box flexDirection="column" marginTop={1}>{content}</Box>
-        },
-      },
-      {
-        key: 'calls',
-        live: callsLive,
-        present: directCalls.length > 0,
-        render: (first: boolean) => {
-          const notLive = directCalls.filter(c => c.state !== 'live').length
-          const older = Math.max(0, notLive - KEEP_FINISHED)
-          let shownNonLive = 0
-          const visibleCalls = expandedLists.has('calls')
-            ? directCalls
-            : directCalls.filter(c => {
-                if (c.state === 'live') return true
-                if (shownNonLive < KEEP_FINISHED) {
-                  shownNonLive++
-                  return true
-                }
-                return false
-              })
-          return (
-            <Box flexDirection="column" marginTop={first ? 0 : 1}>
-              {!first && <Text dimColor>{'─'.repeat(w)}</Text>}
-              {/* Header row */}
-              <Box flexDirection="row" justifyContent="space-between" marginBottom={1}>
-                <Text bold color={GEMINI}>Gemini subagents</Text>
-                {directCalls.some(c => c.state === 'live')
-                  ? chip(`● ${directCalls.filter(c => c.state === 'live').length} live`, 'yellow', Text)
-                  : chip('○ idle', 'gray', Text)}
-              </Box>
-
-              {/* Direct call task blocks */}
-              {visibleCalls.map((call, i) => (
-                <AgyCard key={`agy-call-${call.id || i}`} item={agyItemFromCall(call, i)} width={w} tick={Math.floor(Date.now() / 600)} Box={Box} Text={Text} Svg={Svg} />
-              ))}
-              {older > 0 && (
-                <Button
-                  key="fold-calls"
-                  plain
-                  label={expandedLists.has('calls') ? '▾ Show fewer' : `▸ ${older} older`}
-                  onPress={() => toggleList('calls')}
-                />
-              )}
+    let body
+    if (view.sel !== '') {
+      body = (
+        <Detail
+          E={E} w={w} rowId={view.sel} runs={runs} calls={calls} subs={subagents} alerts={alerts} feed={feed}
+          nowMs={nowMs} tick={Math.floor(Date.now() / 600)}
+          onBack={() => setView({ sel: '' })}
+          onOnly={() => setView({ tab: 'board', only: view.sel, problems: false, sel: '' })}
+          onCopy={(text, press) => $.ui.copy({ text, surface: press.surface })}
+        />
+      )
+    } else if (view.tab === 'board') {
+      body = (
+        <Board
+          E={E} w={w} feed={feed} only={view.only} onlyName={rows.find(r => r.id === view.only)?.name ?? 'one agent'}
+          problems={view.problems} hasOldRuns={runs.some(r => (r.events ?? []).length === 0)}
+          isOpen={isOpen} onToggle={onToggle} onOpen={onOpen}
+          onProblems={problems => setView({ problems })}
+          onClearOnly={() => setView({ only: '' })}
+        />
+      )
+    } else if (view.tab === 'members') {
+      body = <Members E={E} w={w} rows={rows} isOpen={isOpen} onToggle={onToggle} onOpen={onOpen} />
+    } else if (view.tab === 'handoffs') {
+      body = handoffs ?? <Text dimColor>No saved handoff yet.</Text>
+    } else {
+      const total = sessionTokens(runs, calls, sessionStartMs)
+      const usageText = formatUsage(sessionUsage(runs, sessionStartMs))
+      const quota = (
+        <Box flexDirection="row" gap={1} marginBottom={1}>
+          {total > 0 && (
+            <Box borderStyle="round" borderColor="gray" paddingX={1} flexDirection="column">
+              <Text dimColor>Gemini tokens</Text>
+              <Text bold>{formatTokens(total)}</Text>
+              {usageText !== '' && <Text dimColor wrap="truncate-end">{usageText}</Text>}
             </Box>
-          )
-        },
-      },
-      {
-        key: 'subs',
-        live: subsLive,
-        present: subagents.length > 0,
-        render: (first: boolean) => (
-          <Box marginTop={first ? 0 : 1} flexDirection="column">
-            <SubagentCards
-              list={subagents}
-              width={w}
-              nowMs={Date.now()}
-              tick={Math.floor(Date.now() / 600)}
-              Box={Box}
-              Text={Text}
-              Svg={Svg}
-              Button={Button}
-              expanded={expandedLists.has('subs')}
-              onToggle={() => toggleList('subs')}
-            />
-          </Box>
-        ),
-      },
-    ].filter(s => s.present)
-    sections.sort((a, b) => Number(b.live) - Number(a.live))
+          )}
+          {showGeminiCard(quotaFailing, !!latestQuota?.gemini) && (
+            <QuotaCard title="Gemini used" fam={asUsed(latestQuota?.gemini ?? null)} nowMs={Date.now()} compact={w < 70} used Box={Box} Text={Text} />
+          )}
+          <QuotaCard title="Claude used" fam={latestClaude} nowMs={Date.now()} compact={w < 70} used Box={Box} Text={Text} />
+        </Box>
+      )
+      let empty = null
+      if (rows.length === 0 && runs.length === 0) {
+        let line
+        if (poll.error !== '') line = <Text color="red">{`poll error: ${poll.error}`}</Text>
+        else if (poll.at === 0) line = <Text dimColor>{`Polling ${runsDir} ...`}</Text>
+        else if (poll.files > 0) line = <Text dimColor>{`Saw ${poll.files} run files, reading...`}</Text>
+        else line = <Text dimColor>No Cerebro run yet. Start one with mini_cerebro.py.</Text>
+        empty = <Box flexDirection="column">{line}{handoffs}</Box>
+      }
+      body = (
+        <Overview
+          E={E} w={w} runs={runs} rows={rows} alerts={waiting} subs={subagents} quota={quota}
+          banner={quotaBanner(latestQuota?.gemini ?? null, Date.now())} empty={empty}
+          isOpen={isOpen} onToggle={onToggle} onOpen={onOpen}
+        />
+      )
+    }
 
     return (
       <Box flexDirection="column" width={w} marginLeft={1}>
-        <Box flexDirection="row" gap={1} marginBottom={1}>
-          <Box borderStyle="round" borderColor="gray" paddingX={1} flexDirection="column">
-            <Text dimColor>Session tokens</Text>
-            <Text bold>{total === 0 ? '0' : formatTokens(total)}</Text>
-            {sessionUsageText !== '' && <Text dimColor wrap="truncate-end">{sessionUsageText}</Text>}
-          </Box>
-          {showGeminiCard(quotaFailing, !!latestQuota?.gemini) && (
-            <QuotaCard
-              title="Gemini used"
-              fam={asUsed(latestQuota?.gemini ?? null)}
-              nowMs={Date.now()}
-              compact={w < 70}
-              used
-              Box={Box}
-              Text={Text}
-            />
-          )}
-          <QuotaCard
-            title="Claude used"
-            fam={latestClaude}
-            nowMs={Date.now()}
-            compact={w < 70}
-            used
-            Box={Box}
-            Text={Text}
-          />
-          <Box borderStyle="round" borderColor="gray" borderDimColor paddingX={1} flexDirection="column">
-            <Text dimColor>Runs</Text>
-            <Text dimColor>{sessionRunCount}</Text>
-          </Box>
-          {subagents.length > 0 && (
-            <Box borderStyle="round" borderColor="gray" borderDimColor paddingX={1} flexDirection="column">
-              <Text dimColor>Claude tokens</Text>
-              <Text dimColor>{formatTokens(subagentTokens(subagents)) || '0'}</Text>
-            </Box>
-          )}
-        </Box>
-        {handoffsBlock}
-        {sections.map((s, i) => (
-          <Box key={s.key} flexDirection="column">
-            {s.render(i === 0)}
-          </Box>
-        ))}
-        {runsDir ? <Text dimColor>{runsDir}</Text> : null}
+        {header}
+        {body}
       </Box>
     )
   })

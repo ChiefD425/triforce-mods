@@ -157,7 +157,7 @@ export function linkSpawn(
   return [...list, newItem]
 }
 
-export function noteToolUse(list: SubagentView[], agentId: string, line: string): SubagentView[] {
+export function noteToolUse(list: SubagentView[], agentId: string, line: string, nowMs = 0): SubagentView[] {
   if (!agentId) {
     return list
   }
@@ -172,6 +172,7 @@ export function noteToolUse(list: SubagentView[], agentId: string, line: string)
     steps: (target.steps ?? 0) + 1,
     now: line,
     recent: [...(target.recent ?? []), line].slice(-4),
+    ...(nowMs > 0 ? { lastAtMs: nowMs } : {}),
   }
   return copy
 }
@@ -186,7 +187,8 @@ export function noteTurnStep(
     output_tokens: number
     cache_read_input_tokens: number
     cache_creation_input_tokens: number
-  } | null
+  } | null,
+  nowMs = 0
 ): SubagentView[] {
   if (!agentId) {
     return list
@@ -209,6 +211,7 @@ export function noteTurnStep(
     ...(model ? { model } : {}),
     ...(effort ? { effort } : {}),
     ...(sum > 0 ? { liveTokens: sum } : {}),
+    ...(nowMs > 0 ? { lastAtMs: nowMs } : {}),
   }
   return copy
 }

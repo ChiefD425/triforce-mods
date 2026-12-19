@@ -1,11 +1,10 @@
 import type { DirectCall, SubagentView, TaskView } from '../types'
 
-const ACCENT = '#d97757'
-const GOOD = '#16a34a'
-const BAD = '#dc2626'
-const WARN = '#eab308'
+export const ACCENT = '#d97757'
+export const GOOD = '#16a34a'
+export const BAD = '#dc2626'
+export const WARN = '#eab308'
 export const GEMINI = '#60a5fa'
-const INK = '#1c1917'
 // Quarter circles read clearly on desktop fonts and in the terminal.
 const SPIN = ['◐', '◓', '◑', '◒']
 const PULSE = ['●∙∙', '∙●∙', '∙∙●', '∙●∙']
@@ -30,7 +29,7 @@ export const HUES: { name: string; color: string }[] = [
   { name: 'purple', color: '#9333ea' },
   { name: 'pink', color: '#db2777' },
 ]
-const hueOf = (hue: number) => HUES[((hue % HUES.length) + HUES.length) % HUES.length]!
+export const hueOf = (hue: number) => HUES[((hue % HUES.length) + HUES.length) % HUES.length]!
 
 // Eyes and outline are the same on every pet.
 const EYE = '#2b1d16'
@@ -192,205 +191,107 @@ export function shortModel(model: string) {
   return hit[2] ? `${fam} ${hit[2]}${hit[3] ? `.${hit[3]}` : ''}` : fam
 }
 
-const cut = (t: string, n: number) => (n <= 0 ? '' : t.length > n ? `${t.slice(0, Math.max(0, n - 1))}…` : t)
+export const cut = (t: string, n: number) => (n <= 0 ? '' : t.length > n ? `${t.slice(0, Math.max(0, n - 1))}…` : t)
 
 export const phaseOf = (item: SubagentView): Phase =>
   item.status === 'running' ? 'working' : item.status === 'completed' ? 'done' : 'failed'
 export const hueFor = (item: SubagentView, index: number) => (typeof item.hue === 'number' ? item.hue : index)
 export const tokensOf = (item: SubagentView) => (item.tokens > 0 ? item.tokens : item.liveTokens ?? 0)
 
-interface Member {
+export function SubagentCard(props: {
   item: SubagentView
   seat: number
   hue: number
-}
-
-export function SubagentCards(props: {
-  list: SubagentView[]
   width: number
   nowMs: number
   tick: number
   Box: any
   Text: any
   Svg: any | null
-  Button: any
-  expanded: boolean
-  onToggle: () => void | Promise<void>
 }) {
-  const { Box, Text, Svg, Button } = props
-  if (!props.list || props.list.length === 0) return null
-
+  const { item, seat, hue, Box, Text, Svg } = props
   const width = Math.max(32, props.width)
   const cw = width - 4 - PET_W
+  const live = item.status === 'running'
+  const phase = phaseOf(item)
+  const steps = item.steps ?? 0
+  const mark = live ? '●' : phase === 'done' ? '✓' : '✗'
+  const markColor = phase === 'failed' ? BAD : GOOD
+  const time = clockTime((live ? props.nowMs : (item.endedAtMs || props.nowMs)) - item.startedAtMs)
+  const meta = [tokensOf(item) > 0 ? `${tokenText(tokensOf(item))} tokens` : '', time].filter(Boolean).join(' · ')
+  const who = [item.type, shortModel(item.model), item.effort ?? '', item.background ? 'bg' : ''].filter(Boolean).join(' · ')
+  const spin = SPIN[props.tick % SPIN.length]!
+  const pulse = PULSE[props.tick % PULSE.length]!
+  const lead = live
+    ? `Step ${steps} · ${item.now || 'Getting started'}`
+    : phase === 'done'
+    ? `Done · ${steps} step${steps === 1 ? '' : 's'}`
+    : `Stopped before it finished · ${steps} step${steps === 1 ? '' : 's'}`
+  const leadW = Math.max(6, cw - (live ? 2 + pulse.length + 1 : 0))
+  const history = (live ? (item.recent ?? []).slice(0, -1) : item.recent ?? []).slice(-HISTORY)
+  const [b1, b2, b3] = cardBarText(phase, cw, props.tick, seat)
+  const barColor = phase === 'failed' ? BAD : hueOf(hue).color
+  const barPx = Math.max(60, Math.floor(cw * 7))
+  const frame = live ? props.tick % FRAMES : 0
 
-  const items: Member[] = props.list.map((item, seat) => ({
-    item,
-    seat,
-    hue: hueFor(item, seat),
-  }))
-
-  const running = items
-    .filter(m => m.item.status === 'running')
-    .sort((a, b) => b.item.startedAtMs - a.item.startedAtMs)
-  const finished = items
-    .filter(m => m.item.status === 'completed')
-    .sort((a, b) => b.item.startedAtMs - a.item.startedAtMs)
-  const stopped = items
-    .filter(m => m.item.status === 'failed' || m.item.status === 'killed')
-    .sort((a, b) => b.item.startedAtMs - a.item.startedAtMs)
-
-  const notRunning = [...finished, ...stopped].sort((a, b) => b.item.startedAtMs - a.item.startedAtMs)
-  const olderCount = Math.max(0, notRunning.length - KEEP_FINISHED)
-  let shownFinished = finished
-  let shownStopped = stopped
-  if (!props.expanded && olderCount > 0) {
-    const kept = new Set(notRunning.slice(0, KEEP_FINISHED))
-    shownFinished = finished.filter(m => kept.has(m))
-    shownStopped = stopped.filter(m => kept.has(m))
-  }
-
-  const header = (
-    <Box key="header" flexDirection="row" justifyContent="space-between" width={width} marginBottom={1}>
-      <Text bold color={running.length ? ACCENT : GOOD}>Claude subagents</Text>
-      <Text dimColor>{`${props.list.length} in this chat`}</Text>
+  const pet = Svg ? (
+    <Box key={`pet-${item.key}`} width={PET_W} flexShrink={0}>
+      <Svg source={petSvg(hue, frame)} alt={`Claude crab, ${hueOf(hue).name}`} width={PET_PX_W} height={PET_PX_H} />
+    </Box>
+  ) : (
+    <Box key={`pet-${item.key}`} width={PET_W} flexShrink={0} flexDirection="column">
+      <Text color={hueOf(hue).color}>{frame % 2 ? ' ▜█▛' : ' ▟█▙'}</Text>
+      <Text color={hueOf(hue).color}>{frame % 2 ? ' ▘ ▝' : '  ▘▝'}</Text>
     </Box>
   )
-
-  const tiles: { label: string; value: string }[] = []
-  const totalTokens = props.list.reduce((sum, item) => sum + tokensOf(item), 0)
-  if (totalTokens > 0) {
-    tiles.push({ label: 'Subagent tokens', value: tokenText(totalTokens) })
-  }
-  const start = Math.min(...props.list.map(i => i.startedAtMs))
-  const end = running.length > 0 ? props.nowMs : Math.max(...props.list.map(i => i.endedAtMs || i.startedAtMs))
-  tiles.push({ label: 'Time', value: clockTime(Math.max(0, end - start)) })
-
-  const tileW = Math.floor((width - (tiles.length - 1)) / tiles.length)
-  const tilesRow = (
-    <Box key="tiles" flexDirection="row" gap={1} width={width} marginBottom={1}>
-      {tiles.map(t => (
-        <Box key={`tile-${t.label}`} flexDirection="column" borderStyle="round" paddingX={1} paddingY={1} width={tileW}>
-          <Text dimColor wrap="truncate-end">{t.label}</Text>
-          <Text bold color={ACCENT} wrap="truncate-end">{t.value}</Text>
-        </Box>
-      ))}
-    </Box>
-  )
-
-  const card = ({ item, seat, hue }: Member) => {
-    const live = item.status === 'running'
-    const phase = phaseOf(item)
-    const steps = item.steps ?? 0
-    const mark = live ? '●' : phase === 'done' ? '✓' : '✗'
-    const markColor = phase === 'failed' ? BAD : GOOD
-    const time = clockTime((live ? props.nowMs : (item.endedAtMs || props.nowMs)) - item.startedAtMs)
-    const meta = [tokensOf(item) > 0 ? `${tokenText(tokensOf(item))} tokens` : '', time].filter(Boolean).join(' · ')
-    const who = [item.type, shortModel(item.model), item.effort ?? '', item.background ? 'bg' : ''].filter(Boolean).join(' · ')
-    const spin = SPIN[props.tick % SPIN.length]
-    const pulse = PULSE[props.tick % PULSE.length]
-    const lead = live
-      ? `Step ${steps} · ${item.now || 'Getting started'}`
-      : phase === 'done'
-      ? `Done · ${steps} step${steps === 1 ? '' : 's'}`
-      : `Stopped before it finished · ${steps} step${steps === 1 ? '' : 's'}`
-    const leadW = Math.max(6, cw - (live ? 2 + pulse.length + 1 : 0))
-    const history = (live ? (item.recent ?? []).slice(0, -1) : item.recent ?? []).slice(-HISTORY)
-    const [b1, b2, b3] = cardBarText(phase, cw, props.tick, seat)
-    const barColor = phase === 'failed' ? BAD : hueOf(hue).color
-    const barPx = Math.max(60, Math.floor(cw * 7))
-    const frame = live ? props.tick % FRAMES : 0
-
-    const pet = Svg ? (
-      <Box key={`pet-${item.key}`} width={PET_W} flexShrink={0}>
-        <Svg source={petSvg(hue, frame)} alt={`Claude crab, ${hueOf(hue).name}`} width={PET_PX_W} height={PET_PX_H} />
-      </Box>
-    ) : (
-      <Box key={`pet-${item.key}`} width={PET_W} flexShrink={0} flexDirection="column">
-        <Text color={hueOf(hue).color}>{frame % 2 ? ' ▜█▛' : ' ▟█▙'}</Text>
-        <Text color={hueOf(hue).color}>{frame % 2 ? ' ▘ ▝' : '  ▘▝'}</Text>
-      </Box>
-    )
-
-    return (
-      <Box
-        key={`card-${item.key}`}
-        flexDirection="row"
-        width={width}
-        marginBottom={1}
-        borderStyle="round"
-        borderColor={live ? hueOf(hue).color : undefined}
-        borderDimColor={!live}
-        paddingX={1}
-        paddingY={1}
-        gap={0}
-      >
-        {pet}
-        <Box flexDirection="column" width={cw}>
-          <Box flexDirection="row" justifyContent="space-between" width={cw}>
-            <Box width={cw - 2}>
-              <Text bold wrap="truncate-end">{cut(item.description, cw - 2)}</Text>
-            </Box>
-            <Text bold color={markColor}>{mark}</Text>
-          </Box>
-          <Box flexDirection="row" justifyContent="space-between" width={cw}>
-            <Text dimColor wrap="truncate-end">{cut(who, Math.max(4, cw - meta.length - 1))}</Text>
-            <Text dimColor>{meta}</Text>
-          </Box>
-          <Box flexDirection="row" width={cw} marginTop={1}>
-            {live ? <Text bold color={ACCENT}>{`${spin} `}</Text> : null}
-            <Box width={leadW}>
-              <Text bold={live} color={live ? ACCENT : phase === 'done' ? GOOD : BAD} wrap="truncate-end">{cut(lead, leadW)}</Text>
-            </Box>
-            {live ? <Text color={ACCENT}>{` ${pulse}`}</Text> : null}
-          </Box>
-          {history.map((line, i) => (
-            <Text key={`h-${item.key}-${i}`} dimColor wrap="truncate-end">{cut(`  ${line}`, cw)}</Text>
-          ))}
-          {Svg ? (
-            <Box key={`bar-${item.key}`} width={cw} marginTop={1}>
-              <Svg source={cardBarSvg(phase, hueOf(hue).color, barPx, seat)} alt={live ? 'Working' : phase === 'done' ? 'Done' : 'Stopped'} width={barPx} height={CARD_BAR_H} />
-            </Box>
-          ) : (
-            <Text key={`bar-${item.key}`} wrap="truncate-end">
-              <Text dimColor>{b1}</Text>
-              <Text color={barColor}>{b2}</Text>
-              <Text dimColor>{b3}</Text>
-            </Text>
-          )}
-        </Box>
-      </Box>
-    )
-  }
-
-  const group = (id: string, title: string, members: Member[], fill: string, ink: string, total = members.length) => {
-    if (members.length === 0) return null
-    return (
-      <Box key={`grp-${id}`} flexDirection="column" width={width} marginTop={1}>
-        <Box key={`head-${id}`} flexDirection="row" width={width} backgroundColor={fill} paddingX={1} marginBottom={1}>
-          <Text bold color={ink} backgroundColor={fill} wrap="truncate-end">
-            {`▾ ${title} · ${total}`.padEnd(Math.max(title.length + 6, width - 2))}
-          </Text>
-        </Box>
-        {members.map(card)}
-      </Box>
-    )
-  }
 
   return (
-    <Box flexDirection="column" width={width}>
-      {header}
-      {tiles.length ? tilesRow : null}
-      {group('running', 'Running', running, GOOD, '#ffffff', running.length)}
-      {group('finished', 'Finished', shownFinished, WARN, INK, finished.length)}
-      {group('stopped', 'Stopped', shownStopped, BAD, '#ffffff', stopped.length)}
-      {olderCount > 0 ? (
-        <Button
-          key="fold-subs"
-          plain
-          label={props.expanded ? '▾ Show fewer' : `▸ ${olderCount} older`}
-          onPress={props.onToggle}
-        />
-      ) : null}
+    <Box
+      key={`card-${item.key}`}
+      flexDirection="row"
+      width={width}
+      marginBottom={1}
+      borderStyle="round"
+      borderColor={live ? hueOf(hue).color : undefined}
+      borderDimColor={!live}
+      paddingX={1}
+      paddingY={1}
+      gap={0}
+    >
+      {pet}
+      <Box flexDirection="column" width={cw}>
+        <Box flexDirection="row" justifyContent="space-between" width={cw}>
+          <Box width={cw - 2}>
+            <Text bold wrap="truncate-end">{cut(item.description, cw - 2)}</Text>
+          </Box>
+          <Text bold color={markColor}>{mark}</Text>
+        </Box>
+        <Box flexDirection="row" justifyContent="space-between" width={cw}>
+          <Text dimColor wrap="truncate-end">{cut(who, Math.max(4, cw - meta.length - 1))}</Text>
+          <Text dimColor>{meta}</Text>
+        </Box>
+        <Box flexDirection="row" width={cw} marginTop={1}>
+          {live ? <Text bold color={ACCENT}>{`${spin} `}</Text> : null}
+          <Box width={leadW}>
+            <Text bold={live} color={live ? ACCENT : phase === 'done' ? GOOD : BAD} wrap="truncate-end">{cut(lead, leadW)}</Text>
+          </Box>
+          {live ? <Text color={ACCENT}>{` ${pulse}`}</Text> : null}
+        </Box>
+        {history.map((line, i) => (
+          <Text key={`h-${item.key}-${i}`} dimColor wrap="truncate-end">{cut(`  ${line}`, cw)}</Text>
+        ))}
+        {Svg ? (
+          <Box key={`bar-${item.key}`} width={cw} marginTop={1}>
+            <Svg source={cardBarSvg(phase, hueOf(hue).color, barPx, seat)} alt={live ? 'Working' : phase === 'done' ? 'Done' : 'Stopped'} width={barPx} height={CARD_BAR_H} />
+          </Box>
+        ) : (
+          <Text key={`bar-${item.key}`} wrap="truncate-end">
+            <Text dimColor>{b1}</Text>
+            <Text color={barColor}>{b2}</Text>
+            <Text dimColor>{b3}</Text>
+          </Text>
+        )}
+      </Box>
     </Box>
   )
 }
@@ -489,13 +390,17 @@ export function agyItemFromTask(task: TaskView, seat: number): AgyItem {
   const tries = task.attempts > 1 ? ` on attempt ${task.attempts}` : ''
   const lead =
     phase === 'working'
-      ? `Attempt ${Math.max(1, task.attempts)} · running`
+      ? `Attempt ${Math.max(1, task.attempts)} · ${task.phase === 'checking' ? 'checking' : 'running'}`
       : phase === 'done'
         ? `Passed${tries}`
         : task.status === 'lost'
           ? 'Stopped · the runner exited before it finished'
           : `Failed${tries}${task.failNote ? ` · ${task.failNote}` : ''}`
-  const time = clockTime(task.elapsedS * 1000) + (phase === 'working' && task.timeoutS > 0 ? ` / ${clockTime(task.timeoutS * 1000)}` : '')
+  const spent =
+    phase === 'working' && task.timeoutS > 0 && typeof task.attemptElapsedS === 'number' && task.attemptElapsedS > 0
+      ? task.attemptElapsedS
+      : task.elapsedS
+  const time = clockTime(spent * 1000) + (phase === 'working' && task.timeoutS > 0 ? ` / ${clockTime(task.timeoutS * 1000)}` : '')
   return {
     key: `task-${task.key}`,
     title: task.key,

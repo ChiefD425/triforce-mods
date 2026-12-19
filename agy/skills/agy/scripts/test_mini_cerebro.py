@@ -103,13 +103,14 @@ if not snapshot_recorded:
         # Exact keys verification
         expected_run_keys = {
             "run_id", "run_name", "state", "started_at", "elapsed_s",
-            "pass", "fail", "finished", "tokens", "usage", "tasks"
+            "pass", "fail", "finished", "tokens", "usage", "events", "tasks"
         }
         assert set(final_data.keys()) == expected_run_keys, f"Mismatch in run keys: {set(final_data.keys()) ^ expected_run_keys}"
 
         expected_task_keys = {
-            "key", "engine", "model", "status", "attempts",
-            "elapsed_s", "timeout_s", "verdict", "check_output_tail", "tokens", "usage"
+            "key", "title", "owns", "group", "engine", "model", "status", "phase", "attempts",
+            "elapsed_s", "attempt_elapsed_s", "timeout_s", "verdict", "check_output_tail",
+            "check_output", "files", "files_total", "taskdir", "log", "tokens", "usage"
         }
         assert set(final_data["tasks"][0].keys()) == expected_task_keys, f"Mismatch in task keys: {set(final_data['tasks'][0].keys()) ^ expected_task_keys}"
 
@@ -874,6 +875,81 @@ def test_stats_cli():
         assert cp.returncode == 0 and "No runs found" in cp.stdout, cp.stdout
 
 
+def test_activity_helpers():
+    mc = mini_cerebro
+    assert mc.task_title({"title": "  Fix   parser ", "spec": "x"}) == "Fix parser"
+    assert mc.task_title({"spec": "\n[C-coding] [x] Repair the parser\nmore"}) == "Repair the parser"
+    assert mc.task_title({"spec": "@/tmp/spec.md"}) == ""
+    assert mc.task_title({"title": "T", "spec": "@/tmp/spec.md"}) == "T"
+    assert mc.task_title({"title": 5}) == ""
+    assert len(mc.task_title({"spec": "y" * 500})) == 140
+    assert mc.str_list(["a", 1, "b"]) == ["a", "b"] and mc.str_list("a") == []
+    assert mc.parse_numstat("3\t1\tsrc/a.py\n-\t-\timg.png\nbad\n") == [
+        {"path": "src/a.py", "add": 3, "del": 1}, {"path": "img.png", "add": 0, "del": 0}]
+    assert mc.quota_hit(1, "Individual quota reached. Resets in 2h", 0, None) is True
+    assert mc.quota_hit(3, "", 7000, None) is True
+    assert mc.quota_hit(3, "", 50000, None) is False
+    assert mc.quota_hit(0, "the disk quota exceeded case is handled", 900, "ok") is False
+    assert mc.quota_hit(124, "quota exceeded", 0, None) is False
+    assert mc.last_line("a\n  b  \n\n") == "b" and mc.last_line("") == ""
+
+
+def test_events_failed_check_then_pass():
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = pathlib.Path(tmp)
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com"]
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        (repo / "a.txt").write_text("one\n", encoding="utf-8")
+        subprocess.run(git + ["add", "."], check=True)
+        subprocess.run(git + ["commit", "-qm", "init"], check=True)
+        worker = tmp_path / "worker.py"
+        worker.write_text("open('a.txt', 'a').write('more\\n')\n", encoding="utf-8")
+        check = tmp_path / "check.py"
+        check.write_text("import sys\nn = open('a.txt').read().count('more')\n"
+                         "print('need two lines'); sys.exit(0 if n == 2 else 1)\n", encoding="utf-8")
+        runs = tmp_path / "runs"
+        res = mini_cerebro.run_swarm({
+            "run_name": "ev", "workdir": str(tmp_path / "work"), "runs_dir": str(runs), "worktrees": True, "repo": str(repo),
+            "engine_cmd": [sys.executable, str(worker)],
+            "tasks": [{"key": "t1", "title": "Add lines", "owns": ["a.txt"], "group": "g", "spec": "s",
+                       "check": f'"{sys.executable}" "{check}"'}],
+        })
+        assert res[0]["pass"] is True and res[0]["attempts"] == 2, res
+        data = json.loads(next(runs.glob("*.json")).read_text(encoding="utf-8"))
+        kinds = [(e["key"], e["kind"], e["attempt"]) for e in data["events"]]
+        assert kinds == [("", "run-start", 0), ("t1", "start", 1), ("t1", "check", 1), ("t1", "check-failed", 1),
+                         ("t1", "retry", 2), ("t1", "check", 2), ("t1", "pass", 2), ("", "run-end", 0)], kinds
+        assert [e["seq"] for e in data["events"]] == list(range(1, 9))
+        assert data["events"][3]["text"] == "need two lines"
+        assert data["events"][-1]["text"] == "1 passed, 0 failed"
+        t = data["tasks"][0]
+        assert (t["title"], t["owns"], t["group"], t["phase"]) == ("Add lines", ["a.txt"], "g", "")
+        assert t["files"] == [{"path": "a.txt", "add": 2, "del": 0}] and t["files_total"] == 1
+        assert t["taskdir"].endswith("t1") and t["log"].endswith("t1.log")
+        assert t["check_output"] == []
+
+
+def test_events_timeout_missing_and_cap():
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = pathlib.Path(tmp)
+        runs = tmp_path / "runs"
+        mini_cerebro.run_swarm({
+            "run_name": "miss", "workdir": str(tmp_path / "work"), "runs_dir": str(runs),
+            "engine_cmd": [sys.executable, "-c", "pass"],
+            "tasks": [{"key": "m", "spec": "s", "check": "exit 0", "expect_files": ["no.txt"]}],
+        })
+        data = json.loads(next(runs.glob("*.json")).read_text(encoding="utf-8"))
+        kinds = [e["kind"] for e in data["events"] if e["key"] == "m"]
+        assert kinds == ["start", "missing", "retry", "missing", "fail"], kinds
+        assert data["tasks"][0]["check_output"], "a failed task keeps its check output"
+        pub = mini_cerebro.RunPublisher({"run_name": "cap", "workdir": tmp, "runs_dir": str(runs), "tasks": [{"key": "a", "spec": "s"}]})
+        for i in range(mini_cerebro.EVENTS_MAX + 5):
+            pub.task_event("a", "start", 1, str(i))
+        assert len(pub.events) == mini_cerebro.EVENTS_MAX and pub.events[-1]["seq"] == mini_cerebro.EVENTS_MAX + 5
+
+
 if __name__ == "__main__":
     test_parse_usage()
     test_parse_usage_detail()
@@ -903,5 +979,8 @@ if __name__ == "__main__":
     test_without_agy_cli_gives_clear_errors_and_engine_cmd_still_runs()
     test_compute_stats()
     test_stats_cli()
+    test_activity_helpers()
+    test_events_failed_check_then_pass()
+    test_events_timeout_missing_and_cap()
     print("OK")
     sys.exit(0)

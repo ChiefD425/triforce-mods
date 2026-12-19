@@ -18,7 +18,7 @@
     {
       "name": "cerebro-panel",
       "source": "./cerebro-panel",
-      "description": "Cerebro: docked pane (/cerebro) showing live and recent swarm runs (mini_cerebro.py) and Claude sub-agents. With the agy CLI installed it also shows direct agy --print calls and Gemini quota (polled every minute); without agy it works as normal and the Gemini parts stay hidden."
+      "description": "Cerebro: docked pane (/cerebro) with tabs for an overview (what needs you first, then live work), an activity board, every agent by state, and saved handoffs. Covers swarm runs (mini_cerebro.py) and Claude sub-agents, and warns when one fails, stalls or nears its time limit. With the agy CLI installed it also shows direct agy --print calls and Gemini quota (polled every minute); without agy it works as normal and the Gemini parts stay hidden."
     },
     {
       "name": "mods-sync",
