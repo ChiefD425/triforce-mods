@@ -1,7 +1,7 @@
 {
   "name": "cerebro-panel",
-  "version": "1.3.0",
-  "description": "Cerebro: docked pane (/cerebro) with tabs for an overview (what needs you first, then live work), an activity board, every agent by state, and saved handoffs. Covers swarm runs (mini_cerebro.py) and Claude sub-agents, and warns when one fails, stalls or nears its time limit. With the agy CLI installed it also shows direct agy --print calls and Gemini quota (polled every minute); without agy it works as normal and the Gemini parts stay hidden.",
+  "version": "1.4.0",
+  "description": "Cerebro: docked pane (/cerebro) with three tabs: Now (what needs you, then running agents as live cards), History (what finished and how it went) and saved Handoffs. Covers swarm runs (mini_cerebro.py) and Claude sub-agents, and warns when one fails, stalls or nears its time limit. With the agy CLI installed it also shows direct agy --print calls and Gemini quota (polled every minute); without agy it works as normal and the Gemini parts stay hidden.",
   "author": {
     "name": "Fred Deichler"
   },

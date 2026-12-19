@@ -104,18 +104,15 @@ test('the terminal pane draws running and finished cards', async ($, on) => {
 
   const drawn = JSON.stringify(await ui.drawn())
   expect(drawn).toContain('Claude subagents')
-  expect(drawn).toContain('Finished · 1')
+  expect(drawn).toContain('Subagent tokens')
   expect(drawn).toContain('Thumbnails')
   expect(drawn).toContain('Step 3 · Writing thumbnails.md')
   expect(drawn).toContain('Opus 5.5')
-  expect(drawn).toContain('312k tokens')
-  const key = /row-sub:[^"]+/.exec(drawn)![0]
-  await ui.press({ key })
-  const detail = JSON.stringify(await ui.drawn())
-  expect(detail).toContain('Reading top-5.md')
-  const hasCrabGlyph = detail.includes('▟█▙') || detail.includes('▜█▛')
+  expect(drawn).toContain('312')
+  expect(drawn).toContain('Reading top-5.md')
+  const hasCrabGlyph = drawn.includes('▟█▙') || drawn.includes('▜█▛')
   expect(hasCrabGlyph).toBe(true)
-  expect(detail).not.toContain('<svg')
+  expect(drawn).not.toContain('<svg')
 })
 
 test('the desktop pane draws crab and bar images', async ($, on) => {
@@ -157,9 +154,6 @@ test('the desktop pane draws crab and bar images', async ($, on) => {
     props: { ...paneProps, bodyColumns: 60 },
   })
 
-  const overview = JSON.stringify(await ui.drawn())
-  const key = /row-sub:[^"]+/.exec(overview)![0]
-  await ui.press({ key })
   const drawn = JSON.stringify(await ui.drawn())
   expect(drawn).toContain('<svg')
   expect(drawn).toContain('shape-rendering')

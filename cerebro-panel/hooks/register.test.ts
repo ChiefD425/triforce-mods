@@ -922,13 +922,12 @@ test('pane lists all six finished runs', async ($, on) => {
     props: { ...paneProps, bodyColumns: 80 },
   })
 
+  await ui.press({ key: 'tab-history' })
   for (let n = 1; n <= 6; n++) {
     expect(await ui.find({ text: new RegExp(`Run ${n}`) }), `Run ${n}`).toBeDefined()
   }
-  expect(await ui.find({ text: /r6-t1/ })).toBeUndefined()
-  await ui.press({ key: 'run:run-6' })
   expect(await ui.find({ text: /r6-t1/ })).toBeDefined()
-  expect(await ui.find({ text: /r1-t1/ })).toBeUndefined()
+  expect(await ui.find({ text: /r1-t1/ })).toBeDefined()
 })
 
 test('quota cards show reset times in a narrow pane', async ($, on) => {

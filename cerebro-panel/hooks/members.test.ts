@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 import type { DirectCall, RunView, SubagentView, TaskView } from '../types'
 import { agyItemFromTask } from './cards'
-import { buildAlerts, buildFeed, buildRows, feedTime, openAlerts, statusText, taskId } from './members'
+import { buildAlerts, buildFeed, buildHistory, buildRows, feedTime, openAlerts, statusText, taskId } from './members'
 import { noteToolUse, noteTurnStep } from './subagents'
 
 const usage = { input: 0, output: 0, thinking: 0, cacheRead: 0 }
@@ -118,4 +118,15 @@ test('subagent helpers stamp the last activity', () => {
   expect(noteToolUse([sub({})], 'a1', 'Reading', 42)[0]!.lastAtMs).toBe(42)
   expect(noteToolUse([sub({})], 'a1', 'Reading')[0]!.lastAtMs).toBeUndefined()
   expect(noteTurnStep([sub({})], 'a1', '', '', null, 43)[0]!.lastAtMs).toBe(43)
+})
+
+test('buildHistory lists finished work newest first and keeps a run together', () => {
+  const r = run([task({ key: 'a', status: 'done' }), task({ key: 'b' }), task({ key: 'c', status: 'failed' })], { events: [ev(5, 'a', 'pass'), ev(20, 'c', 'fail', 2)] })
+  const rows = buildRows([r], [call({ state: 'done', startedAtMs: NOW + 8000, elapsedS: 2 }), call({ id: 'c2' })], [sub({ status: 'completed', endedAtMs: NOW + 30_000 }), sub({ key: 's2' })], NOW)
+  expect(buildHistory(rows).map(h => [h.id, h.endedAtMs - NOW, h.rows.map(x => x.name)])).toEqual([
+    ['sub:s1', 30_000, ['Research']], ['run:r1', 20_000, ['c', 'a']], ['call:c1', 10_000, ['Port it']],
+  ])
+  expect(buildHistory([])).toEqual([])
+  const old = buildRows([run([task({ status: 'done' })], { elapsedS: 7 })], [], [], NOW)
+  expect(old[0]!.endedAtMs).toBe(NOW + 7000)
 })

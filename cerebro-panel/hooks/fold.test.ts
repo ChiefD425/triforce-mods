@@ -10,7 +10,7 @@ const paneProps: RenderPropsOf['Pane'] = {
   view: {},
 }
 
-test('finished sub-agents fold behind a button', async ($, on) => {
+test('finished sub-agents move to History', async ($, on) => {
   mock.store(on, {})
   mock.env(on, { USERPROFILE: 'C:/Users/user', OS: 'Windows_NT' })
   mock.clock(on)
@@ -27,11 +27,11 @@ test('finished sub-agents fold behind a button', async ($, on) => {
   }
   const ui = await $.ui.mount({ plugin: 'cerebro-panel', surface: 'terminal', component: 'Pane', requestId: 'cerebro-runs', props: paneProps })
   const folded = JSON.stringify(await ui.drawn())
-  expect(folded).toContain('▸ Finished · 5')
+  expect(folded).toContain('History 5')
+  expect(folded).toContain('Nothing is running.')
   expect((folded.match(/Job \d/g) ?? []).length).toBe(0)
 
-  await ui.press({ key: 'fold-subs' })
+  await ui.press({ key: 'tab-history' })
   const open = JSON.stringify(await ui.drawn())
-  expect(open).toContain('▾ Finished · 5')
   expect(new Set(open.match(/Job \d/g)).size).toBe(5)
 })

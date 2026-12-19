@@ -40,9 +40,10 @@ import {
   recordFinish,
   recordStart,
 } from './subagents'
-import { Board, Detail, Header, Members, Overview } from './views'
+import { tokensOf } from './cards'
+import { Detail, Header, History, Now } from './views'
 import type { Tab } from './views'
-import { buildAlerts, buildFeed, buildRows, openAlerts, statusText } from './members'
+import { buildAlerts, buildFeed, buildHistory, buildRows, openAlerts, statusText } from './members'
 import {
   asUsed,
   claudeQuotaFrom,
@@ -150,7 +151,7 @@ const autoOpenedForAtom = atom({ plugin: 'cerebro-panel', key: 'autoOpenedFor' }
 const pollAtom = atom({ plugin: 'cerebro-panel', key: 'poll' } as const, { at: 0, files: 0, error: '', runsDir: '' })
 const subagentsVersionAtom = atom({ plugin: 'cerebro-panel', key: 'subagentsVersion' } as const, 0)
 const quotaVersionAtom = atom({ plugin: 'cerebro-panel', key: 'quotaVersion' } as const, 0)
-const NO_VIEW = { tab: 'overview', sel: '', only: '', problems: false, open: [] as string[], seen: [] as string[] }
+const NO_VIEW = { tab: 'now', sel: '', open: [] as string[], seen: [] as string[] }
 const viewAtom = atom({ plugin: 'cerebro-panel', key: 'view' } as const, NO_VIEW)
 
 // Module-level variables
@@ -1179,6 +1180,10 @@ export const register: Register = on => {
     const alerts = buildAlerts(runs, calls, subagents, nowMs)
     const waiting = openAlerts(alerts, view.seen)
     const feed = buildFeed(runs, calls, subagents)
+    const history = buildHistory(rows)
+    const finished = rows.filter(r => r.state === 'done' || r.state === 'failed').length
+    const live = rows.length - finished
+    const tab: Tab = view.tab === 'history' || view.tab === 'handoffs' ? view.tab : 'now'
 
     const setView = (patch: Partial<typeof NO_VIEW>) => update($, viewAtom, v => ({ ...v, ...patch }))
     const isOpen = (id: string) => view.open.includes(id)
@@ -1213,9 +1218,9 @@ export const register: Register = on => {
         w={w}
         status={statusText(rows, waiting.length)}
         alertCount={waiting.length}
-        tab={view.tab as Tab}
-        counts={{ board: feed.length, members: rows.length, handoffs: latestHandoffs.length }}
-        onTab={tab => setView({ tab, sel: '' })}
+        tab={tab}
+        counts={{ now: live, history: finished, handoffs: latestHandoffs.length }}
+        onTab={nextTab => setView({ tab: nextTab, sel: '' })}
       />
     )
 
@@ -1226,27 +1231,17 @@ export const register: Register = on => {
           E={E} w={w} rowId={view.sel} runs={runs} calls={calls} subs={subagents} alerts={alerts} feed={feed}
           nowMs={nowMs} tick={Math.floor(Date.now() / 600)}
           onBack={() => setView({ sel: '' })}
-          onOnly={() => setView({ tab: 'board', only: view.sel, problems: false, sel: '' })}
           onCopy={(text, press) => $.ui.copy({ text, surface: press.surface })}
         />
       )
-    } else if (view.tab === 'board') {
-      body = (
-        <Board
-          E={E} w={w} feed={feed} only={view.only} onlyName={rows.find(r => r.id === view.only)?.name ?? 'one agent'}
-          problems={view.problems} hasOldRuns={runs.some(r => (r.events ?? []).length === 0)}
-          isOpen={isOpen} onToggle={onToggle} onOpen={onOpen}
-          onProblems={problems => setView({ problems })}
-          onClearOnly={() => setView({ only: '' })}
-        />
-      )
-    } else if (view.tab === 'members') {
-      body = <Members E={E} w={w} rows={rows} isOpen={isOpen} onToggle={onToggle} onOpen={onOpen} />
-    } else if (view.tab === 'handoffs') {
+    } else if (tab === 'history') {
+      body = <History E={E} w={w} runs={runs} entries={history} isOpen={isOpen} onToggle={onToggle} onOpen={onOpen} />
+    } else if (tab === 'handoffs') {
       body = handoffs ?? <Text dimColor>No saved handoff yet.</Text>
     } else {
       const total = sessionTokens(runs, calls, sessionStartMs)
       const usageText = formatUsage(sessionUsage(runs, sessionStartMs))
+      const subTotal = subagents.reduce((acc, s) => acc + tokensOf(s), 0)
       const quota = (
         <Box flexDirection="row" gap={1} marginBottom={1}>
           {total > 0 && (
@@ -1254,6 +1249,12 @@ export const register: Register = on => {
               <Text dimColor>Gemini tokens</Text>
               <Text bold>{formatTokens(total)}</Text>
               {usageText !== '' && <Text dimColor wrap="truncate-end">{usageText}</Text>}
+            </Box>
+          )}
+          {subTotal > 0 && (
+            <Box borderStyle="round" borderColor="gray" paddingX={1} flexDirection="column">
+              <Text dimColor>Subagent tokens</Text>
+              <Text bold>{formatTokens(subTotal)}</Text>
             </Box>
           )}
           {showGeminiCard(quotaFailing, !!latestQuota?.gemini) && (
@@ -1272,10 +1273,10 @@ export const register: Register = on => {
         empty = <Box flexDirection="column">{line}{handoffs}</Box>
       }
       body = (
-        <Overview
-          E={E} w={w} runs={runs} rows={rows} alerts={waiting} subs={subagents} quota={quota}
+        <Now
+          E={E} w={w} runs={runs} calls={calls} subs={subagents} rows={rows} alerts={waiting} quota={quota}
           banner={quotaBanner(latestQuota?.gemini ?? null, Date.now())} empty={empty}
-          isOpen={isOpen} onToggle={onToggle} onOpen={onOpen}
+          finished={finished} nowMs={nowMs} tick={Math.floor(Date.now() / 600)} onOpen={onOpen}
         />
       )
     }

@@ -101,7 +101,7 @@ declare module 'claude-code' {
       subagentsVersion: number
       quotaVersion: number
       planVersion: number
-      view: { tab: string; sel: string; only: string; problems: boolean; open: string[]; seen: string[] }
+      view: { tab: string; sel: string; open: string[]; seen: string[] }
     }
   }
 }

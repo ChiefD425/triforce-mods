@@ -9,8 +9,9 @@ export const CALL_LONG_S = 900
 export type RowState = 'working' | 'checking' | 'queued' | 'done' | 'failed'
 export type Row = {
   id: string; source: 'task' | 'call' | 'sub'; name: string; title: string; state: RowState
-  who: string; meta: string; lead: string; hue: number; seat: number; runId: string
+  who: string; meta: string; lead: string; hue: number; seat: number; runId: string; endedAtMs: number
 }
+export type HistoryEntry = { id: string; runId: string; endedAtMs: number; rows: Row[] }
 export type Alert = { id: string; rowId: string; name: string; text: string; settled: boolean }
 export type FeedItem = { n: number; atMs: number; rowId: string; name: string; text: string; tone: 'good' | 'bad' | 'warn' | 'dim' }
 
@@ -37,6 +38,15 @@ function taskFailText(run: RunView, task: TaskView): string {
   if (kind === 'missing') return `did not write its files${twice}`
   if (task.attempts === 0) return `could not start${note}`
   return `failed its check${twice}`
+}
+
+function taskEndedAtMs(run: RunView, key: string): number {
+  const events = run.events ?? []
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const e = events[i]!
+    if (e.key === key && (e.kind === 'pass' || e.kind === 'fail') && e.atMs > 0) return e.atMs
+  }
+  return (Date.parse(run.startedAt) || 0) + run.elapsedS * 1000
 }
 
 export function buildRows(runs: RunView[], calls: DirectCall[], subs: SubagentView[], nowMs: number): Row[] {
@@ -67,12 +77,14 @@ export function buildRows(runs: RunView[], calls: DirectCall[], subs: SubagentVi
         hue: item.hue,
         seat: item.seat,
         runId: run.runId,
+        endedAtMs: state === 'done' || state === 'failed' ? taskEndedAtMs(run, task.key) : 0,
       })
     })
   }
 
   calls.forEach((call, i) => {
     const item = agyItemFromCall(call, i)
+    const finished = item.phase === 'done' || item.phase === 'failed'
     rows.push({
       id: `call:${call.id}`,
       source: 'call',
@@ -85,6 +97,7 @@ export function buildRows(runs: RunView[], calls: DirectCall[], subs: SubagentVi
       hue: item.hue,
       seat: item.seat,
       runId: '',
+      endedAtMs: finished && call.startedAtMs ? call.startedAtMs + call.elapsedS * 1000 : 0,
     })
   })
 
@@ -114,10 +127,37 @@ export function buildRows(runs: RunView[], calls: DirectCall[], subs: SubagentVi
       hue: hueFor(s, i),
       seat: i,
       runId: '',
+      endedAtMs: running ? 0 : s.endedAtMs,
     })
   })
 
   return rows
+}
+
+/** Finished work, newest first. A run's finished tasks stay together as one entry, placed by the latest of them. */
+export function buildHistory(rows: Row[]): HistoryEntry[] {
+  const entries: HistoryEntry[] = []
+  const byRun = new Map<string, HistoryEntry>()
+  for (const row of rows) {
+    if (row.state !== 'done' && row.state !== 'failed') continue
+    if (row.runId !== '') {
+      let entry = byRun.get(row.runId)
+      if (!entry) {
+        entry = { id: `run:${row.runId}`, runId: row.runId, endedAtMs: row.endedAtMs, rows: [] }
+        byRun.set(row.runId, entry)
+        entries.push(entry)
+      }
+      entry.rows.push(row)
+      if (row.endedAtMs > entry.endedAtMs) entry.endedAtMs = row.endedAtMs
+    } else {
+      entries.push({ id: row.id, runId: '', endedAtMs: row.endedAtMs, rows: [row] })
+    }
+  }
+  for (const entry of entries) {
+    if (entry.rows.length > 1) entry.rows.sort((a, b) => b.endedAtMs - a.endedAtMs)
+  }
+  entries.sort((a, b) => b.endedAtMs - a.endedAtMs)
+  return entries
 }
 
 export function buildAlerts(runs: RunView[], calls: DirectCall[], subs: SubagentView[], nowMs: number): Alert[] {

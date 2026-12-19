@@ -1,6 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { RenderPropsOf } from 'claude-code'
 import { quotaBanner } from './register'
+import { wrapWords } from './cards'
 
 const paneProps: RenderPropsOf['Pane'] = {
   title: 'Cerebro', isFocused: false, bodyColumns: 80, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {},
@@ -44,18 +45,29 @@ async function mountRun($: any, on: any) {
   return { ui, text: async () => JSON.stringify(await ui.drawn()), statuses }
 }
 
-test('the overview puts failures first and folds finished work', async ($, on) => {
+test('Now shows what needs you and what is live, not finished work', async ($, on) => {
   const { text } = await mountRun($, on)
   const t = await text()
-  expect(t).toContain('1 working · 1 needs you')
-  expect(t).toContain('Needs you · 1')
-  expect(t).toContain('failed its check twice')
-  expect(t).toContain('2 of 4 done · 1:30 · 1 failed')
-  expect(t).toContain('Attempt 1 · checking')
-  expect(t).toContain('Handle empty cells')
-  expect(t).toContain('Queued · 1: docs')
+  for (const part of ['1 working · 1 needs you', 'Now 2', 'History 2', 'Needs you · 1', 'failed its check twice', '2 of 4 done · 1:30 · 1 failed', 'Attempt 1 · checking', 'Handle empty cells', 'Queued · 1: docs']) {
+    expect(t, part).toContain(part)
+  }
   expect(t).not.toContain('row-task:r1:tests')
+  expect(t).not.toContain('row-task:r1:exporter')
+  expect(t).not.toContain('Board')
+  expect(t).not.toContain('Members')
   expect(t.indexOf('Needs you')).toBeLessThan(t.indexOf('Handle empty cells'))
+})
+
+test('History lists finished tasks under their run, newest first', async ($, on) => {
+  const { ui, text } = await mountRun($, on)
+  await ui.press({ key: 'tab-history' })
+  const t = await text()
+  expect(t).toContain('parser fixes')
+  expect(t).toContain('Passed')
+  expect(t).toContain('Failed on attempt 2')
+  expect(t).not.toContain('row-task:r1:parser')
+  expect(t.indexOf('row-task:r1:tests')).toBeGreaterThan(-1)
+  expect(t.indexOf('row-task:r1:tests')).toBeLessThan(t.indexOf('row-task:r1:exporter'))
 })
 
 test('opening a failed task shows why and clears the needs-you count', async ($, on) => {
@@ -66,38 +78,46 @@ test('opening a failed task shows why and clears the needs-you count', async ($,
     expect(t, part).toContain(part)
   }
   expect(t).not.toContain('needs you')
+  expect(t).not.toContain('Show on board')
   await ui.press({ key: 'back' })
   const back = await text()
   expect(back).toContain('1 working')
   expect(back).not.toContain('Needs you')
 })
 
-test('the board lists activity newest first and filters it', async ($, on) => {
-  const { ui, text } = await mountRun($, on)
-  await ui.press({ key: 'tab-board' })
-  const all = await text()
-  expect(all.indexOf('failed for good')).toBeLessThan(all.indexOf('started with 4 tasks'))
-  await ui.press({ key: 'board-problems' })
-  const bad = await text()
-  expect(bad).toContain('failed for good')
-  expect(bad).toContain('started attempt 2')
-  expect(bad).not.toContain('started with 4 tasks')
-  await ui.press({ key: 'post-5' })
-  await ui.press({ key: 'only' })
-  const only = await text()
-  expect(only).toContain('Only exporter')
-  expect(only).not.toContain('started with 4 tasks')
-  await ui.press({ key: 'board-only' })
-  expect(await text()).toContain('started with 4 tasks')
+test('wrapWords keeps every word and breaks only oversized ones', () => {
+  expect(wrapWords('Port the quota card to the new layout', 14)).toEqual(['Port the quota', 'card to the', 'new layout'])
+  expect(wrapWords('a  b\n c', 10)).toEqual(['a b c'])
+  expect(wrapWords('abcdefgh ij', 3)).toEqual(['abc', 'def', 'gh', 'ij'])
+  expect(wrapWords('', 5)).toEqual([])
+  expect(wrapWords('ab', 0)).toEqual(['a', 'b'])
 })
 
-test('the members tab groups every agent by state', async ($, on) => {
-  const { ui, text } = await mountRun($, on)
-  await ui.press({ key: 'tab-members' })
-  const t = await text()
-  const order = ['Active · 1', 'Queued · 1', 'Failed · 1', 'Finished · 1'].map(x => t.indexOf(x))
-  expect(order.every(i => i >= 0)).toBe(true)
-  expect([...order].sort((a, b) => a - b)).toEqual(order)
+test('a long name is drawn in full on every tab', async ($, on) => {
+  const long = 'Rewrite the settings importer so that it keeps unknown keys and reports each one it could not read in the summary'
+  mock.store(on, {})
+  mock.env(on, { USERPROFILE: '/home/user', OS: 'Linux' })
+  const clock = mock.clock(on)
+  const at = Date.now() + 1000
+  const log = [
+    { ev: 'start', id: 'g1', pid: 11, ts: at, model: 'gemini-helium-low', cwd: '/w/app', head: long },
+    { ev: 'end', id: 'g1', ts: at + 20000, status: 1, ok: false, inputTokens: 1000, outputTokens: 200 },
+  ].map(x => JSON.stringify(x)).join('\n')
+  on('ui.panes', async () => ({ value: [] }))
+  on('ui.open', async () => ({ value: { isPlaced: true } }))
+  on('fs.list', async () => ({ value: [] }))
+  on('fs.read', async (_$, e) => ({ value: String(e.path).endsWith('agy-calls.jsonl') ? log : '' }))
+  on('process.run', async () => ({ value: { exitCode: 0, stdout: '', stderr: '' } }))
+  await $.command.run({ command: 'cerebro' } as never)
+  await clock.advance(2100)
+  const ui = await $.ui.mount({ plugin: 'cerebro-panel', surface: 'terminal', component: 'Pane', requestId: 'cerebro-runs', props: { ...paneProps, bodyColumns: 50 } })
+  const last = long.split(' ').at(-1)!
+  const bold = async () => [...JSON.stringify(await ui.drawn()).matchAll(/"bold":true\},"children":\["([^"]+)"\]/g)].map(m => m[1]!.trim()).join(' ')
+  expect(await bold()).toContain(long)
+  await ui.press({ key: 'tab-history' })
+  expect(await bold()).toContain(long)
+  expect(JSON.stringify(await ui.drawn())).toContain(last)
+  expect(JSON.stringify(await ui.drawn())).not.toContain('…')
 })
 
 test('the status bar counts live work and what needs the user', async ($, on) => {
@@ -109,4 +129,35 @@ test('quotaBanner speaks only when a window is spent', () => {
   expect(quotaBanner(null, 0)).toBe('')
   expect(quotaBanner({ fiveHour: { pct: 4, resetAtMs: 0 }, weekly: { pct: 40, resetAtMs: 0 } } as never, 0)).toBe('')
   expect(quotaBanner({ fiveHour: { pct: 0, resetAtMs: 0 }, weekly: { pct: 40, resetAtMs: 0 } } as never, 0)).toContain("Gemini's 5-hour quota is used up")
+})
+
+test('a live agent is a full card with its full name, and its title opens it', async ($, on) => {
+  const { ui, text } = await mountRun($, on)
+  const t = await text()
+  expect(t.includes('▟▘▝▙') || t.includes('▗▛▜▖')).toBe(true)
+  expect(t).toContain('"borderStyle":"round"')
+  expect(t).toContain('Handle empty cells')
+  expect(t).toContain('Helium medium · agy')
+  await ui.press({ key: 'row-task:r1:parser' })
+  const detail = await text()
+  expect(detail).toContain('← Back')
+  expect(detail).toContain('Handle empty cells')
+})
+
+test('a live subagent card keeps its long description, steps and crab', async ($, on) => {
+  mock.clock(on)
+  const long = 'Review the settings importer for silent failures and list each one with the file and line it happens on'
+  on('agent.spawn', async () => ({ agentId: 'z1', model: 'claude-sonnet-5-5' }) as never)
+  on('tool.call', async () => ({ result: 'ok' }) as never)
+  await $.agent.spawn({ prompt: 'p', description: long, subagentType: 'code-reviewer' } as never)
+  await $.tool.call({ tool: 'Read', file_path: '/r/importer.ts', agentId: 'z1' } as never)
+  await $.tool.call({ tool: 'Grep', pattern: 'catch', agentId: 'z1' } as never)
+  const ui = await $.ui.mount({ plugin: 'cerebro-panel', surface: 'terminal', component: 'Pane', requestId: 'cerebro-runs', props: { ...paneProps, bodyColumns: 60 } })
+  const t = JSON.stringify(await ui.drawn())
+  const bold = [...t.matchAll(/"bold":true\},"children":\["([^"]+)"\]/g)].map(m => m[1]!.trim()).join(' ')
+  expect(bold).toContain(long)
+  expect(t.includes('▟█▙') || t.includes('▜█▛')).toBe(true)
+  expect(t).toContain('code-reviewer')
+  expect(t).toContain('Step 2 · ')
+  expect(t).toContain('Reading importer.ts')
 })

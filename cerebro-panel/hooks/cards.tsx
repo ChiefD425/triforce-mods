@@ -191,7 +191,7 @@ export function shortModel(model: string) {
   return hit[2] ? `${fam} ${hit[2]}${hit[3] ? `.${hit[3]}` : ''}` : fam
 }
 
-export const cut = (t: string, n: number) => (n <= 0 ? '' : t.length > n ? `${t.slice(0, Math.max(0, n - 1))}…` : t)
+const cut = (t: string, n: number) => (n <= 0 ? '' : t.length > n ? `${t.slice(0, Math.max(0, n - 1))}…` : t)
 
 export const phaseOf = (item: SubagentView): Phase =>
   item.status === 'running' ? 'working' : item.status === 'completed' ? 'done' : 'failed'
@@ -208,6 +208,8 @@ export function SubagentCard(props: {
   Box: any
   Text: any
   Svg: any | null
+  Button?: any
+  open?: { key: string; onPress: () => void | Promise<unknown> }
 }) {
   const { item, seat, hue, Box, Text, Svg } = props
   const width = Math.max(32, props.width)
@@ -260,12 +262,7 @@ export function SubagentCard(props: {
     >
       {pet}
       <Box flexDirection="column" width={cw}>
-        <Box flexDirection="row" justifyContent="space-between" width={cw}>
-          <Box width={cw - 2}>
-            <Text bold wrap="truncate-end">{cut(item.description, cw - 2)}</Text>
-          </Box>
-          <Text bold color={markColor}>{mark}</Text>
-        </Box>
+        <CardTitle name={item.description} mark={mark} markColor={markColor} width={cw} Box={Box} Text={Text} Button={props.Button} open={props.open} />
         <Box flexDirection="row" justifyContent="space-between" width={cw}>
           <Text dimColor wrap="truncate-end">{cut(who, Math.max(4, cw - meta.length - 1))}</Text>
           <Text dimColor>{meta}</Text>
@@ -367,7 +364,47 @@ export function archGlyph(frame: number): [string, string] {
 
 // ---------- agy cards: a swarm task or a direct agy call, drawn like a subagent card with an arch ----------
 
-export type AgyItem = { key: string; title: string; who: string; phase: Phase; lead: string; meta: string; hue: number; seat: number }
+export type AgyItem = { key: string; title: string; goal: string; who: string; phase: Phase; lead: string; meta: string; hue: number; seat: number }
+
+/** Splits text into lines of at most `width` characters at spaces; a longer word is broken. Never drops text. */
+export function wrapWords(text: string, width: number): string[] {
+  const max = Math.max(1, width)
+  const clean = text.trim().replace(/\s+/g, ' ')
+  if (clean === '') return []
+  const lines: string[] = []
+  let cur = ''
+  for (const word of clean.split(' ')) {
+    if (cur !== '' && cur.length + 1 + word.length <= max) {
+      cur = `${cur} ${word}`
+      continue
+    }
+    if (cur !== '') lines.push(cur)
+    let rest = word
+    while (rest.length > max) {
+      lines.push(rest.slice(0, max))
+      rest = rest.slice(max)
+    }
+    cur = rest
+  }
+  if (cur !== '') lines.push(cur)
+  return lines
+}
+
+/** The card's title in full, wrapped; pressable when the card can be opened. The status mark sits at the right of its first line. */
+function CardTitle(props: { name: string; mark: string; markColor: string; width: number; Box: any; Text: any; Button?: any; open?: { key: string; onPress: () => void | Promise<unknown> } }) {
+  const { Box, Text, Button, open } = props
+  const lines = wrapWords(props.name, props.width - 4)
+  const first = lines[0] ?? ''
+  return (
+    <Box flexDirection="column" width={props.width}>
+      <Box flexDirection="row" justifyContent="space-between" width={props.width}>
+        {Button && open ? <Button key={open.key} plain label={props.name} onPress={open.onPress}><Text bold>{first}</Text></Button> : <Text bold>{first}</Text>}
+        <Text bold color={props.markColor}>{props.mark}</Text>
+      </Box>
+      {lines.slice(1).map((line, i) => <Text key={`t-${i}`} bold>{line}</Text>)}
+    </Box>
+  )
+}
 
 // agy cards start four colours along, so the first agy arch and the first crab differ.
 const AGY_HUE_OFFSET = 4
@@ -404,6 +441,7 @@ export function agyItemFromTask(task: TaskView, seat: number): AgyItem {
   return {
     key: `task-${task.key}`,
     title: task.key,
+    goal: task.title ?? '',
     who: [agyModel(task.model), task.engine].filter(Boolean).join(' · '),
     phase,
     lead,
@@ -421,6 +459,7 @@ export function agyItemFromCall(call: DirectCall, seat: number): AgyItem {
   return {
     key: `call-${call.id}`,
     title: call.head || '(no command)',
+    goal: '',
     who: [agyModel(call.model), folder].filter(Boolean).join(' · '),
     phase,
     lead,
@@ -431,7 +470,7 @@ export function agyItemFromCall(call: DirectCall, seat: number): AgyItem {
 }
 
 /** One agy card: arch, title and mark, model and meta, the lead line, and the sparkle bar. */
-export function AgyCard(props: { item: AgyItem; width: number; tick: number; Box: any; Text: any; Svg: any | null }) {
+export function AgyCard(props: { item: AgyItem; width: number; tick: number; Box: any; Text: any; Svg: any | null; Button?: any; open?: { key: string; onPress: () => void | Promise<unknown> } }) {
   const { item, Box, Text, Svg } = props
   const width = Math.max(32, props.width)
   const cw = width - 4 - PET_W
@@ -460,12 +499,10 @@ export function AgyCard(props: { item: AgyItem; width: number; tick: number; Box
         </Box>
       )}
       <Box flexDirection="column" width={cw}>
-        <Box flexDirection="row" justifyContent="space-between" width={cw}>
-          <Box width={cw - 2}>
-            <Text bold wrap="truncate-end">{cut(item.title, cw - 2)}</Text>
-          </Box>
-          <Text bold color={markColor}>{mark}</Text>
-        </Box>
+        <CardTitle name={item.title} mark={mark} markColor={markColor} width={cw} Box={Box} Text={Text} Button={props.Button} open={props.open} />
+        {item.goal !== '' ? wrapWords(item.goal, cw).map((line, i) => (
+          <Text key={`g-${i}`} dimColor>{line}</Text>
+        )) : null}
         <Box flexDirection="row" justifyContent="space-between" width={cw}>
           <Text dimColor wrap="truncate-end">{cut(item.who, Math.max(4, cw - item.meta.length - 1))}</Text>
           <Text dimColor>{item.meta}</Text>
