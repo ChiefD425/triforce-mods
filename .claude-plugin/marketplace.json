@@ -44,6 +44,11 @@
       "name": "context-weather",
       "source": "./context-weather",
       "description": "A band above the prompt that reports context-window fullness as weather."
+    },
+    {
+      "name": "slop-check",
+      "source": "./slop-check",
+      "description": "A skill that checks an email, chat message or meeting recap for AI slop before you send it: asks who it is for and what you think, quotes the smells it finds, and cuts without adding opinions or facts."
     }
   ],
   "metadata": {

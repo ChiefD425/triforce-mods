@@ -1,8 +1,8 @@
 # triforce-mods
 
-triforce-mods is a [Claude Code](https://claude.com/claude-code) plugin marketplace. Eight plugins that set reasoning effort per turn, write session handoffs, show delegated agent work in a panel, and optionally run the Antigravity CLI (`agy`) as a checked worker.
+triforce-mods is a [Claude Code](https://claude.com/claude-code) plugin marketplace. Nine plugins that set reasoning effort per turn, write session handoffs, show delegated agent work in a panel, check a message for AI slop before you send it, and optionally run the Antigravity CLI (`agy`) as a checked worker.
 
-Each plugin installs on its own, so take what you want. Only `agy` needs the Antigravity CLI. The other seven work without it, and `cerebro-panel` shows its Gemini parts only if the CLI is there.
+Each plugin installs on its own, so take what you want. Only `agy` needs the Antigravity CLI. The other eight work without it, and `cerebro-panel` shows its Gemini parts only if the CLI is there.
 
 ## Why
 
@@ -41,13 +41,14 @@ The list should show `model-router@triforce-mods` as enabled. Claude Code may sa
 | [`mods-sync`](mods-sync) | At session start, in the background, pulls `~/triforce-mods`, `~/.claude/triforce-mods` and any clone listed in `~/.config/mods-sync/repos` (one path per line). Then it refreshes this marketplace and updates your installed plugins. Updates apply next session. | git, the `claude` CLI |
 | [`context-weather`](context-weather) | A band above the prompt that shows how full the context window is, as weather. | Nothing |
 | [`litedoc`](litedoc) | Optional. A skill that converts each PDF to Markdown once with [litedoc-cli](https://github.com/0xovo/LiteDoc), then reads the `.md` from then on. The Markdown costs far fewer tokens than the PDF. In my test a 28-page, 1.7 MB report became 72 KB of Markdown in 5 seconds. Image-only PDFs, like slide decks exported as pictures, need `--ocr`. | `litedoc-cli` (`pip install litedoc-cli`) and Playwright's Chromium |
+| [`slop-check`](slop-check) | A skill that checks an email, chat message or meeting recap before you send it. It asks who the message is for, what you need from them and what you think. Then it quotes the slop it finds (too long, vague, repeated, doesn't add up) and cuts. It never adds an opinion or a fact, and it tells you when a message isn't ready to send. Ask "does this sound like AI?" or run `/slop-check:slop-check`. | Nothing |
 
 To turn `model-router`, `session-capture` or `cerebro-panel` off in every chat, add `{"model-router": false}` (or the plugin's name) to `~/.claude/mods/switches.json`.
 
 ## Status and limits
 
 - I built these for my own setup. I develop and test on Linux. The test suites and `claude plugin validate` pass. Windows paths are covered by mocked tests only.
-- `model-router`, `mods-sync`, `litedoc` and `context-weather` installed cleanly from this repo. The other four haven't been installed on a clean machine.
+- `model-router`, `mods-sync`, `litedoc`, `context-weather` and `slop-check` installed cleanly from this repo. The other four haven't been installed on a clean machine.
 - `agy` is only useful with the Antigravity CLI, and `cerebro-panel` shows its Gemini parts only with it. `session-capture` does nothing without context-mode.
 - Run the tests from the repo root: `claude plugin test cerebro-panel` (also `model-router`, `session-capture`), `python3 -I agy/skills/agy/scripts/test_mini_cerebro.py`, `python3 -m unittest discover -s session-capture/tests`, `node --test cache-keeper/tests/sync.test.mjs`, `node --test model-router/scripts/savings.test.mjs`.
 

@@ -1,0 +1,9 @@
+{
+  "name": "slop-check",
+  "version": "1.0.0",
+  "description": "A skill that checks an email, chat message or meeting recap for AI slop before you send it: asks who it is for and what you think, quotes the smells it finds, and cuts without adding opinions or facts.",
+  "author": {
+    "name": "Fred Deichler"
+  },
+  "license": "MIT"
+}
