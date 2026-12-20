@@ -4,7 +4,7 @@
     python mini_cerebro.py swarm.json [--max-parallel N]
 
 Same manifest shape as Cerebro (run_name, workdir, max_parallel, worktrees, repo,
-tasks[key, spec, check, expect_files, timeout_s, model, engine_args]), so Cerebro
+tasks[key, spec, check, expect_files, timeout_s, model, engine_args, mode]), so Cerebro
 templates port over. Exit 0 only if every task PASSed.
 """
 import datetime, json, os, pathlib, re, shutil, subprocess, sys, threading, time
@@ -15,6 +15,7 @@ HERE = pathlib.Path(__file__).resolve().parent.as_posix()  # "{cerebro_dir}" in 
 AGY = shutil.which("agy") or "agy"
 DEFAULT_CMD = [AGY, "--dangerously-skip-permissions", "--model", "{model}", "{engine_args}",
                "--output-format", "json", "--print-timeout", "20m", "--print", "{spec}"]
+MODES = {"goal": "/goal ", "swarm": "/swarm "}  # agy slash commands that run headless via --print
 USAGE_KEYS = ("input", "output", "thinking", "cache_read")
 HEARTBEAT_S = float(os.environ.get("CEREBRO_HEARTBEAT_S", 20))
 EVENTS_MAX = 200
@@ -504,12 +505,14 @@ def do_task(m, t, pub=None):
                 pub.task_started(t["key"], attempt)
             except Exception:
                 pass
+        mode = t.get("mode")
+        prompt = (MODES.get(mode, "") if isinstance(mode, str) else "") + spec
         cmd = []
         for a in m.get("engine_cmd", DEFAULT_CMD):
             if a == "{engine_args}":
                 cmd += t.get("engine_args", [])
             else:
-                cmd.append(a.replace("{model}", model).replace("{spec}", spec))  # spec last: its text is never re-expanded
+                cmd.append(a.replace("{model}", model).replace("{spec}", prompt))  # spec last: its text is never re-expanded
         rc, out = run(cmd, d, t.get("timeout_s", 900))
         tok, resp = parse_usage(out)
         detail = parse_usage_detail(out)
@@ -740,6 +743,12 @@ def lint_manifest(m, max_parallel=None):
         engine = t.get("engine")
         if isinstance(engine, str) and engine != "agy" and "engine_cmd" not in m:
             findings.append(f'{key}: engine "{engine}" is ignored; mini_cerebro runs one engine per manifest, set engine_cmd for it')
+
+        mode = t.get("mode")
+        if mode not in (None, "") and not (isinstance(mode, str) and mode in MODES):
+            findings.append(f'{key}: mode {mode!r} is not one of {", ".join(MODES)}')
+        elif isinstance(mode, str) and mode in MODES and isinstance(spec, str) and spec.lstrip().startswith("@"):
+            findings.append(f"{key}: mode {mode} needs the spec inline; a leading @file would not be expanded after the slash command")
 
         if worktrees and workdir.strip():
             wt_dir = os.path.join(os.path.expanduser(workdir), key)

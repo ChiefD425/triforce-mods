@@ -8,7 +8,7 @@
     {
       "name": "agy",
       "source": "./agy",
-      "description": "The agy (Antigravity CLI) workflow: rules and spec-driven dispatch as a skill, the mini_cerebro swarm runner, a wrapper that logs each call for Cerebro, including calls run on another machine over SSH, and a tiered model-eval suite for choosing between agy models."
+      "description": "The agy (Antigravity CLI) workflow: rules and spec-driven dispatch as a skill, the mini_cerebro swarm runner, a wrapper that logs each call for Cerebro, including calls run on another machine over SSH, and a tiered model-eval suite for choosing between agy models, and a per-task `mode` that runs a task through agy's native /goal or /swarm."
     },
     {
       "name": "cache-keeper",

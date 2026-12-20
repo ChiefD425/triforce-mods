@@ -119,6 +119,8 @@ Each run file also carries an activity log, `events` (the last 200: start, check
 quota, pass, fail), and per task `phase` (`working` or `checking`), `attempt_elapsed_s`, `files` (lines changed per
 file, worktree runs only), `check_output` and `log`. The panel's History, detail view and warnings read these.
 
+One optional task field changes the call: `mode` (`"goal"` or `"swarm"`) sends the spec as agy's native `/goal` or `/swarm`; when to use each is in `SKILL.md`.
+
 Three optional task fields describe the work to the panel and change nothing in the run: `title` (the goal in a few
 words; without it the first line of the spec is used), `owns` (list of the files the worker may touch) and `group`
 (kept in the run file, not drawn yet). Set `title` and `owns` on every task.

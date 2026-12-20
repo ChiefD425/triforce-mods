@@ -950,6 +950,41 @@ def test_events_timeout_missing_and_cap():
         assert len(pub.events) == mini_cerebro.EVENTS_MAX and pub.events[-1]["seq"] == mini_cerebro.EVENTS_MAX + 5
 
 
+def _mode_run(mode):
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        tmp = pathlib.Path(tmp_dir)
+        worker = tmp / "worker.py"
+        worker.write_text("import pathlib, sys\npathlib.Path('got.txt').write_text(sys.argv[1], encoding='utf-8')\n", encoding="utf-8")
+        task = {"key": "m1", "spec": "do the thing", "expect_files": ["got.txt"], "timeout_s": 30,
+                "check": f'"{sys.executable}" -c "import sys; sys.exit(0)"'}
+        if mode is not None:
+            task["mode"] = mode
+        m = {"run_name": "mode", "workdir": str(tmp / "work"), "runs_dir": str(tmp / "runs"), "max_parallel": 1,
+             "engine_cmd": [sys.executable, str(worker), "{spec}"], "tasks": [task]}
+        mini_cerebro.HEARTBEAT_S = 0.05
+        res = mini_cerebro.run_swarm(m)
+        assert res[0]["pass"] is True, res
+        return (tmp / "work" / "m1" / "got.txt").read_text(encoding="utf-8")
+
+
+def test_mode_prefixes_spec():
+    assert _mode_run(None) == "do the thing"
+    assert _mode_run("") == "do the thing"
+    assert _mode_run("goal") == "/goal do the thing"
+    assert _mode_run("swarm") == "/swarm do the thing"
+    assert _mode_run(["goal"]) == "do the thing"
+
+
+def test_lint_mode():
+    assert mini_cerebro.lint_manifest(_manifest([_task(mode="goal")])) == []
+    assert mini_cerebro.lint_manifest(_manifest([_task(mode="swarm")])) == []
+    f = mini_cerebro.lint_manifest(_manifest([_task(mode="gaol")]))
+    assert len(f) == 1 and _hits(f, "t1:", "not one of"), f
+    f = mini_cerebro.lint_manifest(_manifest([_task(mode="goal", spec="@spec.md")]))
+    assert _hits(f, "t1:", "needs the spec inline"), f
+    assert mini_cerebro.lint_manifest(_manifest([_task(mode=["goal"])]))  # unhashable: a finding, never a crash
+
+
 if __name__ == "__main__":
     test_parse_usage()
     test_parse_usage_detail()
@@ -982,5 +1017,7 @@ if __name__ == "__main__":
     test_activity_helpers()
     test_events_failed_check_then_pass()
     test_events_timeout_missing_and_cap()
+    test_mode_prefixes_spec()
+    test_lint_mode()
     print("OK")
     sys.exit(0)

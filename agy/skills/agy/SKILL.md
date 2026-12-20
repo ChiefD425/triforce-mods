@@ -242,6 +242,25 @@ After every run:
 - Two or more independent tasks: a Cerebro swarm (parallel workers) instead of serial agy calls. Single
   task: plain agy. **[WIN]** use `mini_cerebro.py`; see `playbook.md`.
 
+## Native /goal and /swarm (`mode` on a Cerebro task)
+
+agy's own slash commands run headless through `--print`, so a `mini_cerebro.py` task can set
+`"mode": "goal"` or `"mode": "swarm"`: the spec is sent as `/goal <spec>` or `/swarm <spec>`. The spec must be
+inline (not `@file`); lint says so. Everything else (check, retry, timeout, panel card) is unchanged. Probed
+2026-12-20 on agy 1.6.1, Helium-low: a one-file `/goal` passed in 15 s / 23k tokens and ended with a
+`<!-- GOAL_COMPLETE -->` marker; a two-worker `/swarm` waited for its workers, passed in 31 s / 56k tokens.
+
+- **`/goal`: use it when the task is one hard job with a runnable verify command** and a plain call's
+  two attempts are not enough. agy loops until it judges the goal met; the task `check` is still the
+  judge. It has no iteration cap, so always set `timeout_s`. Never for a spec that is just "make this
+  edit". Say so to the user when you pick it.
+- **`/swarm`: only when the user asks for it.** Every worker is a separate agent on the shared quota, and the
+  token count and panel card cover the coordinator, not the workers (56k for a trivial task suggests
+  that; unconfirmed). For 2+ independent tasks a Cerebro swarm is better: worktrees, `owns`,
+  a check per task. Native `/swarm` only earns its cost when workers must talk to each other mid-flight.
+  Helium only, one task, `max_parallel` 1, never on Neon or Claude models.
+- A `/goal` or `/swarm` task is never a way around a bad spec; the scope rules above still apply.
+
 ## Gemini API (if you call the API directly, not the CLI)
 
 Never send `temperature`, `top_p`, `top_k` or `thinking_budget` (deprecated 2026-10-06; future models
