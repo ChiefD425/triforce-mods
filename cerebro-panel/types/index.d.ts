@@ -3,6 +3,18 @@ export type Usage = { input: number; output: number; thinking: number; cacheRead
 export type ChangedFile = { path: string; add: number; del: number }
 export type RunEvent = { seq: number; atMs: number; key: string; kind: string; attempt: number; text: string }
 
+export type SwarmMember = { name: string; role: string; phase: string; model: string; killed: boolean }
+export type SwarmPost = { seq: number; agent: string; text: string }
+export type SwarmView = {
+  id: string
+  title: string
+  goal: string
+  members: SwarmMember[]
+  threads: { title: string; tasks: string[] }[]
+  boardTotal: number
+  board: SwarmPost[]
+}
+
 export type TaskView = {
   key: string
   taskdir: string
@@ -25,6 +37,8 @@ export type TaskView = {
   files?: ChangedFile[]
   filesTotal?: number
   checkOutput?: string[]
+  mode?: string
+  swarm?: SwarmView
 }
 
 export type RunView = {

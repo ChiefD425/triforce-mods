@@ -985,6 +985,79 @@ def test_lint_mode():
     assert mini_cerebro.lint_manifest(_manifest([_task(mode=["goal"])]))  # unhashable: a finding, never a crash
 
 
+def _fake_swarm(brain, sid, created, title, members, board_lines, plan=None):
+    d = pathlib.Path(brain) / sid / ".system_generated" / "swarm"
+    d.mkdir(parents=True)
+    (d / "swarm.json").write_text(json.dumps({"version": 1, "swarm_id": sid, "created_at": created}), encoding="utf-8")
+    (d / "members.json").write_text(json.dumps({"title": title, "members": members}), encoding="utf-8")
+    (d / "board.jsonl").write_text("\n".join(board_lines), encoding="utf-8")
+    if plan is not None:
+        (d / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
+
+
+def test_swarm_snapshot_reads_newest_swarm_after_since():
+    with tempfile.TemporaryDirectory() as tmp:
+        members = {"w1": {"role": "worker", "phase": "RUNNING", "model": "m", "killed": False},
+                   "coordinator": {"role": "coordinator", "phase": "RUNNING", "model": "m"}}
+        board = [json.dumps({"seq": i, "agent": "coordinator", "text": "x" * 700}) for i in range(1, 36)] + ["{half"]
+        plan = {"goal": {"title": "G", "line": "the line"}, "threads": [{"title": "T1", "tasks": ["w1", 5]}, "junk"]}
+        _fake_swarm(tmp, "old", "2026-12-20T10:00:00Z", "old swarm", members, [])
+        _fake_swarm(tmp, "new", "2026-12-20T12:00:00Z", "new swarm", members, board, plan)
+        since = datetime.datetime(2026, 12, 20, 11, 0, 0, tzinfo=datetime.timezone.utc).timestamp()
+        s = mini_cerebro.swarm_snapshot(tmp, since)
+        assert s["id"] == "new" and s["title"] == "new swarm" and s["goal"] == "the line", s
+        assert [m["name"] for m in s["members"]] == ["coordinator", "w1"], s["members"]
+        assert s["members"][1]["phase"] == "RUNNING" and s["members"][1]["killed"] is False
+        assert s["threads"] == [{"title": "T1", "tasks": ["w1"]}], s["threads"]
+        assert s["board_total"] == 35 and len(s["board"]) == 30 and s["board"][-1]["seq"] == 35
+        assert len(s["board"][0]["text"]) == 600
+        assert mini_cerebro.swarm_snapshot(tmp, since + 7200) is None
+        assert mini_cerebro.swarm_snapshot(os.path.join(tmp, "missing"), 0) is None
+
+
+def test_swarm_snapshot_survives_garbage():
+    with tempfile.TemporaryDirectory() as tmp:
+        d = pathlib.Path(tmp) / "bad" / ".system_generated" / "swarm"
+        d.mkdir(parents=True)
+        (d / "swarm.json").write_text("{not json", encoding="utf-8")
+        assert mini_cerebro.swarm_snapshot(tmp, 0) is None
+        (d / "swarm.json").write_text(json.dumps({"created_at": "2026-12-20T12:00:00Z"}), encoding="utf-8")
+        (d / "members.json").write_text("[]", encoding="utf-8")
+        (d / "plan.json").write_text("7", encoding="utf-8")
+        s = mini_cerebro.swarm_snapshot(tmp, 0)
+        assert s is not None and s["id"] == "bad" and s["members"] == [] and s["threads"] == [] and s["board"] == []
+
+
+def test_run_file_carries_mode_and_swarm():
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = pathlib.Path(tmp)
+        brain = tmp / "brain"
+        stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        _fake_swarm(brain, "s1", stamp, "probe swarm", {"coordinator": {"role": "coordinator", "phase": "RUNNING", "model": "m"}}, [json.dumps({"seq": 1, "agent": "coordinator", "text": "hi"})])
+        worker = tmp / "worker.py"
+        worker.write_text("import pathlib\npathlib.Path('ok.txt').write_text('x', encoding='utf-8')\n", encoding="utf-8")
+        def task(key, mode):
+            t = {"key": key, "spec": "do the thing", "expect_files": ["ok.txt"], "timeout_s": 30,
+                 "check": f'"{sys.executable}" -c "import sys; sys.exit(0)"'}
+            if mode:
+                t["mode"] = mode
+            return t
+        m = {"run_name": "modes", "workdir": str(tmp / "work"), "runs_dir": str(tmp / "runs"), "max_parallel": 1,
+             "engine_cmd": [sys.executable, str(worker), "{spec}"], "tasks": [task("a", "swarm"), task("b", "goal"), task("c", None)]}
+        os.environ["AGY_BRAIN_DIR"] = str(brain)
+        try:
+            mini_cerebro.HEARTBEAT_S = 0.05
+            res = mini_cerebro.run_swarm(m)
+        finally:
+            del os.environ["AGY_BRAIN_DIR"]
+        assert all(r["pass"] for r in res), res
+        run = json.loads(next((tmp / "runs").glob("*.json")).read_text(encoding="utf-8"))
+        by = {t["key"]: t for t in run["tasks"]}
+        assert by["a"]["mode"] == "swarm" and by["a"]["swarm"]["title"] == "probe swarm", by["a"]
+        assert by["b"]["mode"] == "goal" and "swarm" not in by["b"], by["b"]
+        assert "mode" not in by["c"] and "swarm" not in by["c"], by["c"]
+
+
 if __name__ == "__main__":
     test_parse_usage()
     test_parse_usage_detail()
@@ -1019,5 +1092,8 @@ if __name__ == "__main__":
     test_events_timeout_missing_and_cap()
     test_mode_prefixes_spec()
     test_lint_mode()
+    test_swarm_snapshot_reads_newest_swarm_after_since()
+    test_swarm_snapshot_survives_garbage()
+    test_run_file_carries_mode_and_swarm()
     print("OK")
     sys.exit(0)

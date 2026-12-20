@@ -16,6 +16,111 @@ AGY = shutil.which("agy") or "agy"
 DEFAULT_CMD = [AGY, "--dangerously-skip-permissions", "--model", "{model}", "{engine_args}",
                "--output-format", "json", "--print-timeout", "20m", "--print", "{spec}"]
 MODES = {"goal": "/goal ", "swarm": "/swarm "}  # agy slash commands that run headless via --print
+
+
+def swarm_snapshot(brain_dir, since_ts):
+    """Newest swarm under brain_dir created at or after since_ts (epoch seconds), as a dict for the run file; None if there is none. Never raises."""
+    try:
+        root = pathlib.Path(os.path.expanduser(str(brain_dir)))
+        if not root.is_dir():
+            return None
+        best = None
+        for d in root.iterdir():
+            try:
+                if not d.is_dir():
+                    continue
+                swarm_dir = d / ".system_generated" / "swarm"
+                if not swarm_dir.is_dir():
+                    continue
+                with open(swarm_dir / "swarm.json", encoding="utf-8") as f:
+                    meta = json.load(f)
+                if not isinstance(meta, dict):
+                    continue
+                ts = datetime.datetime.strptime(
+                    meta["created_at"], "%Y-%m-%dT%H:%M:%SZ"
+                ).replace(tzinfo=datetime.timezone.utc).timestamp()
+            except Exception:
+                continue
+            if ts >= since_ts - 2 and (best is None or ts > best[0]):  # 2s slack for clock/second rounding
+                best = (ts, d, swarm_dir, meta)
+        if best is None:
+            return None
+        _, d, swarm_dir, meta = best
+
+        def read_json(path):
+            try:
+                with open(path, encoding="utf-8") as f:
+                    return json.load(f)
+            except Exception:
+                return None
+
+        members_obj = read_json(swarm_dir / "members.json")
+        members_obj = members_obj if isinstance(members_obj, dict) else {}
+        plan_obj = read_json(swarm_dir / "plan.json")
+        plan_obj = plan_obj if isinstance(plan_obj, dict) else {}
+        goal = plan_obj.get("goal") if isinstance(plan_obj.get("goal"), dict) else {}
+
+        raw_id = meta.get("swarm_id")
+        swarm_id = raw_id if isinstance(raw_id, str) and raw_id else d.name
+        m_title = members_obj.get("title") if isinstance(members_obj.get("title"), str) else ""
+        g_title = goal.get("title") if isinstance(goal.get("title"), str) else ""
+        title = m_title or g_title
+        goal_line = goal.get("line") if isinstance(goal.get("line"), str) else ""
+
+        raw_members = members_obj.get("members") if isinstance(members_obj.get("members"), dict) else {}
+        members = []
+        for n, m in raw_members.items():
+            if not isinstance(m, dict):
+                continue
+            members.append({
+                "name": n,
+                "role": m.get("role", ""),
+                "phase": m.get("phase", ""),
+                "model": m.get("model", ""),
+                "killed": bool(m.get("killed")),
+            })
+        members.sort(key=lambda m: 0 if m["role"] == "coordinator" or m["name"] == "coordinator" else 1)
+
+        threads = []
+        raw_threads = plan_obj.get("threads")
+        if isinstance(raw_threads, list):
+            for th in raw_threads:
+                if not isinstance(th, dict):
+                    continue
+                raw_tasks = th.get("tasks")
+                tasks = [x for x in raw_tasks if isinstance(x, str)] if isinstance(raw_tasks, list) else []
+                threads.append({"title": th.get("title", ""), "tasks": tasks})
+
+        board_total = 0
+        board = []
+        try:
+            with open(swarm_dir / "board.jsonl", encoding="utf-8") as f:
+                for line in f:
+                    try:
+                        obj = json.loads(line)
+                    except Exception:
+                        continue
+                    if not isinstance(obj, dict) or not isinstance(obj.get("agent"), str) or not isinstance(obj.get("text"), str):
+                        continue
+                    seq = obj.get("seq")
+                    seq = seq if isinstance(seq, int) and not isinstance(seq, bool) else 0
+                    board_total += 1
+                    board.append({"seq": seq, "agent": obj["agent"], "text": obj["text"][:600]})
+        except OSError:
+            pass
+
+        return {
+            "id": swarm_id,
+            "title": title,
+            "goal": goal_line,
+            "members": members,
+            "threads": threads,
+            "board_total": board_total,
+            "board": board[-30:],
+        }
+    except Exception:
+        return None
+
 USAGE_KEYS = ("input", "output", "thinking", "cache_read")
 HEARTBEAT_S = float(os.environ.get("CEREBRO_HEARTBEAT_S", 20))
 EVENTS_MAX = 200
@@ -130,15 +235,36 @@ class RunPublisher:
                     "log": str(wd / "logs" / f"{key}.log"),
                     "tokens": 0,
                     "usage": {k: 0 for k in USAGE_KEYS},
+                    "mode": t["mode"] if isinstance(t.get("mode"), str) and t["mode"] in MODES else "",
+                    "swarm": None,
                 })
         except Exception:
             self.enabled = False
+
+    def refresh_swarms(self):
+        """Re-read agy's swarm state for every running or finished swarm-mode task. Never raises."""
+        try:
+            brain = os.environ.get("AGY_BRAIN_DIR", "~/.gemini/antigravity-cli/brain")
+            with self.lock:
+                targets = [
+                    (idx, td["attempt_start"])
+                    for idx, td in enumerate(self.tasks_data)
+                    if td["mode"] == "swarm" and td["attempt_start"] is not None
+                ]
+            for idx, attempt_start in targets:
+                snap = swarm_snapshot(brain, attempt_start)
+                if snap is not None:
+                    with self.lock:
+                        self.tasks_data[idx]["swarm"] = snap
+        except Exception:
+            pass
 
     def _heartbeat_worker(self):
         while not self.stop_event.is_set():
             interval = getattr(sys.modules[__name__], "HEARTBEAT_S", 20)
             if self.stop_event.wait(max(0.001, float(interval))):
                 break
+            self.refresh_swarms()
             self.publish()
 
     def _update_active(self, add):
@@ -251,6 +377,7 @@ class RunPublisher:
                 p = sum(1 for td in self.tasks_data if td["verdict"] == "PASS")
                 f = sum(1 for td in self.tasks_data if td["verdict"] == "FAIL")
                 self._add_event("", "run-end", 0, f"{p} passed, {f} failed")
+            self.refresh_swarms()
             self.publish()
         except Exception:
             pass
@@ -342,7 +469,7 @@ class RunPublisher:
             else:
                 elapsed = 0
 
-            tasks.append({
+            entry = {
                 "key": td["key"],
                 "title": td["title"],
                 "owns": td["owns"],
@@ -364,7 +491,12 @@ class RunPublisher:
                 "log": td["log"],
                 "tokens": td["tokens"],
                 "usage": dict(td["usage"]),
-            })
+            }
+            if td["mode"]:
+                entry["mode"] = td["mode"]
+            if td["swarm"] is not None:
+                entry["swarm"] = td["swarm"]
+            tasks.append(entry)
 
         return {
             "run_id": self.run_id,

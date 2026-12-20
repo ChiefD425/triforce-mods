@@ -26,7 +26,7 @@ function watchSwitch($: EngineInterface): void {
   })
 }
 
-import type { DirectCall, RunView, TaskView, Usage } from '../types'
+import type { DirectCall, RunView, SwarmView, TaskView, Usage } from '../types'
 import type { SubagentView } from '../types'
 import { handoffTitle, newestHandoffs, resumePrompt, parseResumeArgs } from './handoffs'
 import {
@@ -530,6 +530,48 @@ function extractFailNote(tail: unknown): string {
   return line.slice(0, 160)
 }
 
+export function toSwarmView(raw: unknown): SwarmView | undefined {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const o = raw as Record<string, unknown>
+  const str = (v: unknown) => (typeof v === 'string' ? v : '')
+  const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
+  const members = Array.isArray(o.members)
+    ? o.members
+        .filter((m): m is Record<string, unknown> => isObj(m) && typeof m.name === 'string' && m.name !== '')
+        .map(m => ({
+          name: str(m.name),
+          role: str(m.role),
+          phase: str(m.phase),
+          model: str(m.model),
+          killed: m.killed === true,
+        }))
+    : []
+  const threads = Array.isArray(o.threads)
+    ? o.threads.filter(isObj).map(th => ({
+        title: str(th.title),
+        tasks: Array.isArray(th.tasks) ? th.tasks.filter((x): x is string => typeof x === 'string') : [],
+      }))
+    : []
+  const board = Array.isArray(o.board)
+    ? o.board
+        .filter((p): p is Record<string, unknown> => isObj(p) && typeof p.agent === 'string' && typeof p.text === 'string')
+        .map(p => ({
+          seq: typeof p.seq === 'number' ? p.seq : 0,
+          agent: str(p.agent),
+          text: str(p.text),
+        }))
+    : []
+  return {
+    id: str(o.id),
+    title: str(o.title),
+    goal: str(o.goal),
+    members,
+    threads,
+    boardTotal: typeof o.board_total === 'number' ? o.board_total : 0,
+    board,
+  }
+}
+
 export function toTaskView(t: any): TaskView {
   return {
     key: typeof t.key === 'string' ? t.key : '',
@@ -550,6 +592,8 @@ export function toTaskView(t: any): TaskView {
     log: typeof t.log === 'string' ? t.log : '',
     owns: Array.isArray(t.owns) ? t.owns.filter((x: unknown): x is string => typeof x === 'string') : [],
     checkOutput: Array.isArray(t.check_output) ? t.check_output.filter((x: unknown): x is string => typeof x === 'string') : [],
+    mode: t.mode === 'goal' || t.mode === 'swarm' ? t.mode : '',
+    swarm: toSwarmView(t.swarm),
     attemptElapsedS: typeof t.attempt_elapsed_s === 'number' ? t.attempt_elapsed_s : 0,
     filesTotal: typeof t.files_total === 'number' ? t.files_total : 0,
     files: Array.isArray(t.files)

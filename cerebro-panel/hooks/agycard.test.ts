@@ -64,3 +64,39 @@ test('agyItemFromTask shows a lost task as stopped, not passed', () => {
   expect(item.lead).toBe('Stopped · the runner exited before it finished')
 })
 
+test('agyItemFromTask badges goal and swarm tasks', () => {
+  const swarm = {
+    id: 's', title: 'T', goal: '', threads: [], boardTotal: 0, board: [],
+    members: [
+      { name: 'coordinator', role: 'coordinator', phase: 'RUNNING', model: 'm', killed: false },
+      { name: 'a', role: 'worker', phase: 'RUNNING', model: 'm', killed: false },
+      { name: 'b', role: 'worker', phase: 'RUNNING', model: 'm', killed: true },
+    ],
+  }
+  expect(agyItemFromTask(task({}), 0).who).toBe('Flash low · agy')
+  expect(agyItemFromTask(task({ mode: 'goal' }), 0).who).toBe('GOAL · Flash low · agy')
+  expect(agyItemFromTask(task({ mode: 'swarm' }), 0).who).toBe('SWARM · Flash low · agy')
+  expect(agyItemFromTask(task({ mode: 'swarm', swarm }), 0).who).toBe('SWARM · 2 workers · Flash low · agy')
+  expect(agyItemFromTask(task({ mode: 'swarm', swarm: { ...swarm, members: swarm.members.slice(0, 2) } }), 0).who).toBe('SWARM · 1 worker · Flash low · agy')
+})
+test('toTaskView reads mode and a defensive swarm', () => {
+  const v = toTaskView({
+    key: 't', mode: 'swarm',
+    swarm: {
+      id: 's', title: 'T', goal: 'g', board_total: 3,
+      members: [{ name: 'c', role: 'coordinator', phase: 'RUNNING', model: 'm', killed: false }, 'junk', { role: 'worker' }],
+      threads: [{ title: 'x', tasks: ['a', 1] }, 5],
+      board: [{ seq: 1, agent: 'a', text: 'hi' }, { seq: 'x' }, { agent: 'b', text: 'yo' }],
+    },
+  })
+  expect(v.mode).toBe('swarm')
+  expect(v.swarm?.members.length).toBe(1)
+  expect(v.swarm?.threads).toEqual([{ title: 'x', tasks: ['a'] }])
+  expect(v.swarm?.boardTotal).toBe(3)
+  expect(v.swarm?.board).toEqual([{ seq: 1, agent: 'a', text: 'hi' }, { seq: 0, agent: 'b', text: 'yo' }])
+  const bad = toTaskView({ key: 't', mode: 'bogus', swarm: 7 })
+  expect(bad.mode).toBe('')
+  expect(bad.swarm).toBeUndefined()
+  expect(toTaskView({ key: 't' }).swarm).toBeUndefined()
+})
+

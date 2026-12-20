@@ -1,5 +1,5 @@
 import type { DirectCall, RunView, SubagentView } from '../types'
-import { ACCENT, AgyCard, agyItemFromCall, agyItemFromTask, BAD, clockTime, GEMINI, GOOD, hueOf, SubagentCard, WARN, wrapWords } from './cards'
+import { ACCENT, AgyCard, agyItemFromCall, agyItemFromTask, agyModel, BAD, clockTime, GEMINI, GOOD, hueOf, SubagentCard, WARN, wrapWords } from './cards'
 import { feedTime, taskId } from './members'
 import type { Alert, FeedItem, HistoryEntry, Row } from './members'
 
@@ -400,6 +400,27 @@ export function Detail({ E, w, rowId, runs, calls, subs, alerts, feed, nowMs, ti
       {task ? section('Owns', (task.owns ?? []).map((o, i) => (
         <Text key={`owns-${i}`} dimColor wrap="truncate-end">{o}</Text>
       ))) : null}
+      {task && task.swarm ? section('Swarm', [
+        ...(task.swarm.title ? [<Text key="sw-title" bold wrap="truncate-end">{task.swarm.title}</Text>] : []),
+        ...(task.swarm.goal ? [<Text key="sw-goal" dimColor wrap="truncate-end">{task.swarm.goal}</Text>] : []),
+        ...task.swarm.threads.map((th, i) => (
+          <Text key={`sw-th-${i}`} dimColor wrap="truncate-end">{`${th.title} · ${th.tasks.join(', ')}`}</Text>
+        )),
+      ]) : null}
+      {task && task.swarm ? section(`Roster · ${task.swarm.members.length}`, task.swarm.members.map((m, i) => {
+        // agy leaves members at RUNNING even after the swarm ends, so only show phase while the task is running.
+        const state = m.killed ? 'killed' : task.status === 'running' && m.phase ? m.phase.toLowerCase() : 'ended'
+        const role = m.role === 'coordinator' ? 'coordinator' : 'worker'
+        return (
+          <Text key={`sw-m-${i}`} wrap="truncate-end">{`${m.name} · ${role} · ${state} · ${agyModel(m.model)}`}</Text>
+        )
+      })) : null}
+      {task && task.swarm ? section(`Board · last ${Math.min(8, task.swarm.board.length)} of ${task.swarm.boardTotal}`, task.swarm.board.slice(-8).map((p, i) => {
+        const firstLine = (p.text.split(/\r?\n/)[0] ?? '').replace(/\s+/g, ' ').trim().slice(0, 160)
+        return (
+          <Text key={`sw-b-${i}`} wrap="truncate-end">{`#${p.seq} ${p.agent}: ${firstLine}`}</Text>
+        )
+      })) : null}
       {task ? section(`Files changed · ${task.filesTotal ?? files.length}`, files.map((f, i) => (
         <Text key={`file-${i}`} wrap="truncate-end">
           {f.path}

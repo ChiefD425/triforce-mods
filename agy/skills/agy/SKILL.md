@@ -260,6 +260,15 @@ inline (not `@file`); lint says so. Everything else (check, retry, timeout, pane
   a check per task. Native `/swarm` only earns its cost when workers must talk to each other mid-flight.
   Helium only, one task, `max_parallel` 1, never on Neon or Claude models.
 - A `/goal` or `/swarm` task is never a way around a bad spec; the scope rules above still apply.
+- **agy sizes the swarm itself.** Its built-in coordinator skill says to count the pieces that can run
+  independently and add that many workers ("a lean swarm is better than a crowded one"). A 2026-12-20
+  read-only audit of four repos, with no count in the spec, got six workers (one per tree, a verifier and a
+  monitor) plus the coordinator: 355 s, 145k tokens reported, and the Gemini 5-hour window fell about 9 points
+  (77% to 68%). So a swarm costs several plain calls; give a worker count in the spec when the budget matters.
+- `mini_cerebro.py` publishes the task's `mode` and, for swarm tasks, a `swarm` snapshot (roster, plan
+  threads, last 30 board posts) read from agy's state in `~/.gemini/antigravity-cli/brain/<id>/.system_generated/swarm/`
+  (override with `AGY_BRAIN_DIR`). The panel shows both. agy leaves every member at `RUNNING` after the swarm
+  ends, so never read that as "still working" once the task is done.
 
 ## Gemini API (if you call the API directly, not the CLI)
 

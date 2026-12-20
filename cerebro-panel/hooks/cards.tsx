@@ -422,6 +422,13 @@ export function agyModel(model: string): string {
 const phaseOfStatus = (status: string): Phase =>
   status === 'running' ? 'working' : status === 'lost' || status === 'failed' || status.includes('fail') ? 'failed' : 'done'
 
+export function modeBadge(task: TaskView): string {
+  if (task.mode === 'goal') return 'GOAL'
+  if (task.mode !== 'swarm') return ''
+  const workers = task.swarm ? task.swarm.members.filter(m => m.role !== 'coordinator').length : 0
+  return workers > 0 ? `SWARM · ${workers} worker${workers === 1 ? '' : 's'}` : 'SWARM'
+}
+
 export function agyItemFromTask(task: TaskView, seat: number): AgyItem {
   const phase = phaseOfStatus(task.status)
   const tries = task.attempts > 1 ? ` on attempt ${task.attempts}` : ''
@@ -442,7 +449,7 @@ export function agyItemFromTask(task: TaskView, seat: number): AgyItem {
     key: `task-${task.key}`,
     title: task.key,
     goal: task.title ?? '',
-    who: [agyModel(task.model), task.engine].filter(Boolean).join(' · '),
+    who: [modeBadge(task), agyModel(task.model), task.engine].filter(Boolean).join(' · '),
     phase,
     lead,
     meta: [task.tokens > 0 ? `${tokenText(task.tokens)} tokens` : '', time].filter(Boolean).join(' · '),
