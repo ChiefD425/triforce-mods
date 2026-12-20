@@ -872,7 +872,6 @@ let isPolling = false
 
 // cache-keeper's saved session handoffs, newest first
 type HandoffView = { name: string; path: string; when: string; title: string }
-const HANDOFF_LIMIT = 9
 let latestHandoffs: HandoffView[] = []
 const handoffTitles = new Map<string, string>()
 
@@ -892,7 +891,7 @@ async function loadHandoffs($: EngineInterface): Promise<void> {
       names = [] // no handoff saved yet
     }
     const next: HandoffView[] = []
-    for (const h of newestHandoffs(names, HANDOFF_LIMIT)) {
+    for (const h of newestHandoffs(names, Infinity)) {
       const path = `${dir}/${h.name}`
       const cacheKey = `${h.name}:${stamps.get(h.name) ?? ''}`
       let title = handoffTitles.get(cacheKey)
@@ -1314,7 +1313,7 @@ export const register: Register = on => {
         else if (poll.at === 0) line = <Text dimColor>{`Polling ${runsDir} ...`}</Text>
         else if (poll.files > 0) line = <Text dimColor>{`Saw ${poll.files} run files, reading...`}</Text>
         else line = <Text dimColor>No Cerebro run yet. Start one with mini_cerebro.py.</Text>
-        empty = <Box flexDirection="column">{line}{handoffs}</Box>
+        empty = <Box flexDirection="column">{line}</Box>
       }
       body = (
         <Now
