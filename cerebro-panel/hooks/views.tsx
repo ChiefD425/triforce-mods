@@ -115,10 +115,10 @@ export function Header({ E, w, status, alertCount, tab, counts, onTab }: {
   onTab: (tab: Tab) => void | Promise<unknown>
 }) {
   const { Box, Text, Button } = E
-  const tabs: { id: Tab; hotkey: string; label: string }[] = [
-    { id: 'now', hotkey: '1', label: counts.now > 0 ? `Now ${counts.now}` : 'Now' },
-    { id: 'history', hotkey: '2', label: counts.history > 0 ? `History ${counts.history}` : 'History' },
-    { id: 'handoffs', hotkey: '3', label: counts.handoffs > 0 ? `Handoffs ${counts.handoffs}` : 'Handoffs' },
+  const tabs: { id: Tab; label: string }[] = [
+    { id: 'now', label: counts.now > 0 ? `Now ${counts.now}` : 'Now' },
+    { id: 'history', label: counts.history > 0 ? `History ${counts.history}` : 'History' },
+    { id: 'handoffs', label: counts.handoffs > 0 ? `Handoffs ${counts.handoffs}` : 'Handoffs' },
   ]
   return (
     <Box flexDirection="column" width={w} marginBottom={1}>
@@ -134,7 +134,6 @@ export function Header({ E, w, status, alertCount, tab, counts, onTab }: {
         {tabs.map(t => (
           <Button
             key={`tab-${t.id}`}
-            hotkey={t.hotkey}
             label={t.label}
             variant={tab === t.id ? 'primary' : 'secondary'}
             onPress={() => onTab(t.id)}
