@@ -172,10 +172,11 @@ export function setQuotaForTest(q: Quota | null): void { latestQuota = q }
 // Module-level cache: file name -> { mtimeMs, view }
 const runCache = new Map<string, { mtimeMs: number; view: RunView }>()
 
-export function selectSessionRuns(views: RunView[], sinceMs: number): RunView[] {
+export function selectSessionRuns(views: RunView[], sinceMs: number, sessionId = ''): RunView[] {
   // Newest attempt wins: drop a run file whose every task key reappears in a newer file of the same run name.
+  const scoped = sessionId ? views.filter(r => r.session === sessionId) : views
   const seen = new Map<string, Set<string>>()
-  const latest = [...views]
+  const latest = [...scoped]
     .sort((a, b) => (Date.parse(b.startedAt) || 0) - (Date.parse(a.startedAt) || 0))
     .filter(r => {
       const keys = seen.get(r.runName) ?? new Set<string>()
@@ -186,6 +187,7 @@ export function selectSessionRuns(views: RunView[], sinceMs: number): RunView[] 
     })
   const kept = latest
     .filter(r => {
+      if (sessionId) return true
       if (r.state === 'live' && !r.isStale) return true
       const t = Date.parse(r.startedAt)
       return !Number.isNaN(t) && t >= sinceMs
@@ -269,6 +271,7 @@ export function buildDirectCalls(
   nowMs: number,
   sinceMs = 0,
   cerebroDirs: ReadonlySet<string> = new Set(),
+  sessionId = '',
 ): DirectCall[] {
   const psLines = psText.split('\n')
   const psRows: { pid: number; ppid: number; etimes: number; args: string }[] = []
@@ -343,61 +346,86 @@ export function buildDirectCalls(
   // Log pairing: start line without end line
   for (const [id, start] of starts.entries()) {
     if (!ends.has(id)) {
+      if (start.container === true) {
+        const startTs = tsMs(start.ts)
+        const ageMs = nowMs - startTs
+        if (ageMs < 25 * 60_000) {
+          claimedStartIds.add(id)
+          if (!sessionId || start.session === sessionId) {
+            liveCalls.push({
+              id,
+              state: 'live',
+              head: typeof start.head === 'string' ? start.head : '',
+              model: typeof start.model === 'string' ? start.model : '',
+              cwd: typeof start.cwd === 'string' ? start.cwd : '',
+              elapsedS: Math.round(ageMs / 1000),
+              inputTokens: 0,
+              outputTokens: 0,
+              startedAtMs: startTs,
+            })
+          }
+        }
+        continue
+      }
       // A call on another machine has no agy child here, only ssh: the wrapper itself shows it is running.
       const wrapper = psRowsByPid.get(start.pid)
       const childRow = psRows.find(r => r.ppid === start.pid) ?? (wrapper?.args.includes('agy-print.js') ? wrapper : undefined)
       if (childRow) {
         claimedLivePids.add(childRow.pid)
         claimedStartIds.add(id)
-        liveCalls.push({
-          id,
-          state: 'live',
-          head: typeof start.head === 'string' ? start.head : '',
-          model: typeof start.model === 'string' ? start.model : '',
-          cwd: typeof start.cwd === 'string' ? start.cwd : '',
-          elapsedS: childRow.etimes,
-          inputTokens: 0,
-          outputTokens: 0,
-          startedAtMs: tsMs(start.ts),
-        })
+        if (!sessionId || start.session === sessionId) {
+          liveCalls.push({
+            id,
+            state: 'live',
+            head: typeof start.head === 'string' ? start.head : '',
+            model: typeof start.model === 'string' ? start.model : '',
+            cwd: typeof start.cwd === 'string' ? start.cwd : '',
+            elapsedS: childRow.etimes,
+            inputTokens: 0,
+            outputTokens: 0,
+            startedAtMs: tsMs(start.ts),
+          })
+        }
       }
     }
   }
 
   // Live bare calls in ps that weren't claimed as a wrapper's child
-  for (const row of livePsCalls) {
-    if (claimedLivePids.has(row.pid)) continue
-    const parts = row.args.split(/\s+/)
-    const mIdx = parts.indexOf('--model')
-    let model = mIdx >= 0 && mIdx + 1 < parts.length ? (parts[mIdx + 1] ?? '') : ''
-    if ((model.startsWith('"') && model.endsWith('"')) || (model.startsWith("'") && model.endsWith("'"))) {
-      model = model.slice(1, -1)
-    }
+  if (!sessionId) {
+    for (const row of livePsCalls) {
+      if (claimedLivePids.has(row.pid)) continue
+      const parts = row.args.split(/\s+/)
+      const mIdx = parts.indexOf('--model')
+      let model = mIdx >= 0 && mIdx + 1 < parts.length ? (parts[mIdx + 1] ?? '') : ''
+      if ((model.startsWith('"') && model.endsWith('"')) || (model.startsWith("'") && model.endsWith("'"))) {
+        model = model.slice(1, -1)
+      }
 
-    let head = ''
-    const pIdx = row.args.indexOf('--print ')
-    const pShortIdx = row.args.indexOf('-p ')
-    if (pIdx >= 0) {
-      head = row.args.slice(pIdx + '--print '.length).trim()
-    } else if (pShortIdx >= 0) {
-      head = row.args.slice(pShortIdx + '-p '.length).trim()
-    }
-    if ((head.startsWith('"') && head.endsWith('"')) || (head.startsWith("'") && head.endsWith("'"))) {
-      head = head.slice(1, -1).trim()
-    }
-    head = head.replace(/\s+/g, ' ').slice(0, 80)
+      let head = ''
+      const pIdx = row.args.indexOf('--print ')
+      const pShortIdx = row.args.indexOf('-p ')
+      if (pIdx >= 0) {
+        head = row.args.slice(pIdx + '--print '.length).trim()
+      } else if (pShortIdx >= 0) {
+        head = row.args.slice(pShortIdx + '-p '.length).trim()
+      }
+      if ((head.startsWith('"') && head.endsWith('"')) || (head.startsWith("'") && head.endsWith("'"))) {
+        head = head.slice(1, -1).trim()
+      }
+      head = head.replace(/\s+/g, ' ').slice(0, 80)
 
-    liveCalls.push({
-      id: `ps-${row.pid}`,
-      state: 'live',
-      head,
-      model,
-      cwd: '',
-      elapsedS: row.etimes,
-      inputTokens: 0,
-      outputTokens: 0,
-      startedAtMs: nowMs - row.etimes * 1000,
-    })
+      liveCalls.push({
+        id: `ps-${row.pid}`,
+        state: 'live',
+        head,
+        model,
+        cwd: '',
+        elapsedS: row.etimes,
+        inputTokens: 0,
+        outputTokens: 0,
+        startedAtMs: nowMs - row.etimes * 1000,
+      })
+    }
   }
 
   // Finished and lost calls from jsonl
@@ -406,6 +434,7 @@ export function buildDirectCalls(
     if (claimedStartIds.has(id)) continue
     const start = starts.get(id)
     if (!start) continue
+    if (sessionId && start.session !== sessionId) continue
 
     const startTs = tsMs(start.ts)
     const end = ends.get(id)
@@ -449,7 +478,7 @@ export function buildDirectCalls(
 
   const cutoffMs = sinceMs > 0 ? sinceMs : nowMs - 60 * 60 * 1000
   const recentPast = pastCalls
-    .filter(item => item.startTs >= cutoffMs)
+    .filter(item => (sessionId ? true : item.startTs >= cutoffMs))
     .sort((a, b) => b.startTs - a.startTs)
     .map(item => item.call)
 
@@ -614,6 +643,7 @@ export function toRunView(parsed: any, mtimeMs: number, nowMs: number): RunView 
   return {
     runId: typeof parsed.run_id === 'string' ? parsed.run_id : '',
     runName: typeof parsed.run_name === 'string' ? parsed.run_name : '',
+    session: typeof parsed.session === 'string' ? parsed.session : '',
     state,
     startedAt: typeof parsed.started_at === 'string' ? parsed.started_at : '',
     elapsedS: typeof parsed.elapsed_s === 'number' ? parsed.elapsed_s : 0,
@@ -697,6 +727,13 @@ async function pollQuota($: EngineInterface): Promise<void> {
 
 async function pollRuns($: EngineInterface): Promise<void> {
   console.log('pollRuns entering')
+  let id = ''
+  try { id = await $.session.id() } catch {}
+  if (id && id !== subagentSessionId) {
+    subagentSessionId = id
+    subagents = await loadSubagents($, id)
+    await update($, subagentsVersionAtom, n => n + 1)
+  }
   if (!sessionStartResolved) {
     sessionStartResolved = true
     sessionStartMs = await resolveSessionStart($, await $.clock.now())
@@ -765,7 +802,7 @@ async function pollRuns($: EngineInterface): Promise<void> {
         }
       }
 
-      selectedRuns = selectSessionRuns(parsedViews, sessionStartMs)
+      selectedRuns = selectSessionRuns(parsedViews, sessionStartMs, subagentSessionId)
       console.log('pollRuns parsedViews:', parsedViews.length, 'sessionStartMs:', sessionStartMs, 'selectedRuns:', selectedRuns.length)
 
       // Auto-open still fires once per newest live runId
@@ -808,7 +845,7 @@ async function pollRuns($: EngineInterface): Promise<void> {
 
     // Calls run inside a Cerebro task folder already have a task card.
     const cerebroDirs = new Set(selectedRuns.flatMap(r => r.tasks.map(t => t.taskdir)).filter(Boolean))
-    const nextDirectCalls = buildDirectCalls(psText, jsonlText, nowMs, sessionStartMs, cerebroDirs)
+    const nextDirectCalls = buildDirectCalls(psText, jsonlText, nowMs, sessionStartMs, cerebroDirs, subagentSessionId)
 
     for (const c of nextDirectCalls) {
       if (c.state === 'live' && !openedForCalls.has(c.id)) {

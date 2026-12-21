@@ -102,6 +102,7 @@ if not snapshot_recorded:
 
         # Exact keys verification
         expected_run_keys = {
+            "session",
             "run_id", "run_name", "state", "started_at", "elapsed_s",
             "pass", "fail", "finished", "tokens", "usage", "events", "tasks"
         }

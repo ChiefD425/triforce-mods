@@ -1100,4 +1100,41 @@ test('an Agent tool call opens the pane', async ($, on) => {
   expect(opens).toBe(1)
 })
 
+test('selectSessionRuns shows only this session', () => {
+  const run = (runName: string, session: string, startedAt: string) =>
+    toRunView({ run_id: runName, run_name: runName, session, state: 'done', started_at: startedAt, tasks: [] }, 0, 0)
+  const views = [
+    run('mine', 'a', '2026-01-01T00:00:00Z'),
+    run('theirs', 'b', '2026-01-01T00:00:00Z'),
+    run('untagged', '', '2026-01-01T00:00:00Z'),
+  ]
+  expect(selectSessionRuns(views, Date.parse('2026-06-01T00:00:00Z'), 'a').map(r => r.runName)).toEqual(['mine'])
+  expect(selectSessionRuns(views, 0, '').length).toBe(3)
+})
+
+test('buildDirectCalls shows only this session', () => {
+  const line = (o: object) => JSON.stringify(o)
+  const jsonl = [
+    line({ ev: 'start', id: '1', pid: 1, ts: '2026-01-01T00:00:00Z', head: 'mine', session: 'a' }),
+    line({ ev: 'end', id: '1', ts: '2026-01-01T00:00:05Z', ok: true }),
+    line({ ev: 'start', id: '2', pid: 2, ts: '2026-01-01T00:00:00Z', head: 'theirs', session: 'b' }),
+    line({ ev: 'end', id: '2', ts: '2026-01-01T00:00:05Z', ok: true }),
+    line({ ev: 'start', id: '3', pid: 3, ts: '2026-01-01T00:00:00Z', head: 'untagged' }),
+    line({ ev: 'end', id: '3', ts: '2026-01-01T00:00:05Z', ok: true }),
+  ].join('\n')
+  const ps = '  PID  PPID ELAPSED COMMAND\n 50 1 00:10 agy -p bare --model m'
+  const now = Date.parse('2026-06-01T00:00:00Z')
+  const calls = buildDirectCalls(ps, jsonl, now, now, new Set(), 'a')
+  expect(calls.map(c => c.head)).toEqual(['mine'])
+})
+
+test('buildDirectCalls treats a young container call as live', () => {
+  const start = Date.parse('2026-01-01T00:00:00Z')
+  const jsonl = JSON.stringify({ ev: 'start', id: 'c1', pid: 7, ts: '2026-01-01T00:00:00Z', head: 'in container', session: 'a', container: true })
+  const young = buildDirectCalls('', jsonl, start + 120_000, 0, new Set(), 'a')
+  expect(young.map(c => [c.state, c.elapsedS])).toEqual([['live', 120]])
+  const old = buildDirectCalls('', jsonl, start + 26 * 60_000, 0, new Set(), 'a')
+  expect(old.map(c => c.state)).toEqual(['lost'])
+})
+
 

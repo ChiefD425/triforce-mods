@@ -501,6 +501,7 @@ class RunPublisher:
         return {
             "run_id": self.run_id,
             "run_name": self.run_name,
+            "session": os.environ.get("CLAUDE_CODE_SESSION_ID", ""),
             "state": self.state,
             "started_at": self.started_at,
             "elapsed_s": int(now - self.t_start),

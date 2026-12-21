@@ -44,6 +44,7 @@ export type TaskView = {
 export type RunView = {
   runId: string
   runName: string
+  session?: string
   state: string
   startedAt: string
   elapsedS: number

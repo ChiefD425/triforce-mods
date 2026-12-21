@@ -99,7 +99,7 @@ function main() {
   const model = modelIdx >= 0 ? (args[modelIdx + 1] || "") : "";
   const cwd = remote.host ? remote.cwd : process.cwd();
 
-  logCall({ ev: "start", id: callId, pid: process.pid, ts: new Date().toISOString(), model, cwd, head });
+  logCall({ ev: "start", id: callId, pid: process.pid, ts: new Date().toISOString(), model, cwd, head, session: process.env.CLAUDE_CODE_SESSION_ID || "" });
 
   function finish(status, usage) {
     const s = status ?? 1;
