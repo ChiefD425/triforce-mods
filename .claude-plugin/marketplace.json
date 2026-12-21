@@ -18,7 +18,7 @@
     {
       "name": "cerebro-panel",
       "source": "./cerebro-panel",
-      "description": "Cerebro: docked pane (/cerebro) with three tabs: Now (what needs you, then running agents as live cards), History (what finished and how it went) and saved Handoffs. Covers swarm runs (mini_cerebro.py) and Claude sub-agents, and warns when one fails, stalls or nears its time limit. With the agy CLI installed it also shows direct agy --print calls and Gemini quota (polled every minute); without agy it works as normal and the Gemini parts stay hidden. Cards for agy /goal and /swarm tasks carry a GOAL or SWARM badge, and a swarm task's detail view lists its roster, threads and board."
+      "description": "Cerebro: docked pane (/cerebro) with three tabs: Now (what needs you, then running agents as live cards), History (what finished and how it went) and saved Handoffs. Now and History show only the current chat's runs (a /clear starts fresh), while stats and handoffs cover every session. Covers swarm runs (mini_cerebro.py) and Claude sub-agents, and warns when one fails, stalls or nears its time limit. With the agy CLI installed it also shows direct agy --print calls and Gemini quota (polled every minute); without agy it works as normal and the Gemini parts stay hidden. Cards for agy /goal and /swarm tasks carry a GOAL or SWARM badge, and a swarm task's detail view lists its roster, threads and board."
     },
     {
       "name": "mods-sync",
