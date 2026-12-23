@@ -1,0 +1,291 @@
+import type { DirectCall, RunView, SubagentView } from '../types'
+import { BAD, clockTime, hueOf } from './cards'
+import { feedTime, taskId } from './members'
+import type { Row } from './members'
+import { GLYPH } from './views'
+import type { Els } from './views'
+
+export type Span = { row: Row; startMs: number; endMs: number; open: boolean }
+export type Block = {
+  startMs: number
+  endMs: number
+  spans: Span[]
+  alone: { name: string; ms: number; open: boolean } | null
+}
+
+const GAP_MS = 300_000
+const STEPS_S = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 14400, 28800]
+
+export function buildSpans(
+  rows: Row[],
+  runs: RunView[],
+  calls: DirectCall[],
+  subs: SubagentView[],
+  nowMs: number,
+): { spans: Span[]; untimed: number } {
+  const tasks = new Map<string, { task: RunView['tasks'][number]; run: RunView }>()
+  for (const run of runs) {
+    for (const task of run.tasks) {
+      tasks.set(taskId(run.runId, task.key), { task, run })
+    }
+  }
+  const callMap = new Map(calls.map(c => [`call:${c.id}`, c]))
+  const subMap = new Map(subs.map(s => [`sub:${s.key}`, s]))
+
+  const spans: Span[] = []
+  let untimed = 0
+
+  for (const row of rows) {
+    if (row.state === 'queued') continue
+
+    const tEntry = tasks.get(row.id)
+    if (tEntry) {
+      const { task, run } = tEntry
+      const start = task.startedAtMs ?? 0
+      if (start <= 0) {
+        if (task.attempts !== 0) untimed++
+        continue
+      }
+      let end = task.endedAtMs ?? 0
+      let open = false
+      if (end <= 0) {
+        if (task.status === 'running' && !run.isStale) {
+          end = nowMs
+          open = true
+        } else {
+          end = run.updatedAtMs ?? start
+        }
+      }
+      spans.push({ row, startMs: start, endMs: Math.max(start, end), open })
+      continue
+    }
+
+    const call = callMap.get(row.id)
+    if (call) {
+      const start = call.startedAtMs ?? 0
+      if (start <= 0) {
+        untimed++
+        continue
+      }
+      let end = start
+      let open = false
+      if (call.state === 'live') {
+        end = nowMs
+        open = true
+      } else if (call.state !== 'lost') {
+        end = start + call.elapsedS * 1000
+      }
+      spans.push({ row, startMs: start, endMs: Math.max(start, end), open })
+      continue
+    }
+
+    const sub = subMap.get(row.id)
+    if (sub) {
+      const start = sub.startedAtMs
+      if (start <= 0) {
+        untimed++
+        continue
+      }
+      const open = sub.status === 'running'
+      const end = open ? nowMs : sub.endedAtMs || start
+      spans.push({ row, startMs: start, endMs: Math.max(start, end), open })
+    }
+  }
+
+  return { spans, untimed }
+}
+
+function makeBlock(spans: Span[]): Block {
+  let startMs = spans[0]!.startMs
+  let endMs = spans[0]!.endMs
+  for (let i = 1; i < spans.length; i++) {
+    const s = spans[i]!
+    if (s.startMs < startMs) startMs = s.startMs
+    if (s.endMs > endMs) endMs = s.endMs
+  }
+
+  let alone: Block['alone'] = null
+  if (spans.length >= 2) {
+    const byEnd = [...spans].sort((a, b) => b.endMs - a.endMs)
+    const last = byEnd[0]!
+    const second = byEnd[1]!
+    const tail = last.endMs - second.endMs
+    if (tail >= Math.max(30_000, 0.1 * (endMs - startMs)) && last.startMs < second.endMs) {
+      alone = { name: last.row.name, ms: tail, open: last.open }
+    }
+  }
+
+  return { startMs, endMs, spans, alone }
+}
+
+export function buildBlocks(spans: Span[]): Block[] {
+  if (spans.length === 0) return []
+  const sorted = [...spans].sort((a, b) => a.startMs - b.startMs)
+  const blocks: Block[] = []
+  let group: Span[] = [sorted[0]!]
+  let latestEnd = sorted[0]!.endMs
+
+  for (let i = 1; i < sorted.length; i++) {
+    const s = sorted[i]!
+    if (s.startMs - latestEnd > GAP_MS) {
+      blocks.push(makeBlock(group))
+      group = [s]
+      latestEnd = s.endMs
+    } else {
+      group.push(s)
+      if (s.endMs > latestEnd) latestEnd = s.endMs
+    }
+  }
+  blocks.push(makeBlock(group))
+  return blocks.reverse()
+}
+
+export function tickStepS(spanS: number, cols: number): number {
+  if (spanS <= 0) return 1
+  if (cols <= 0) return STEPS_S[STEPS_S.length - 1]!
+  for (const step of STEPS_S) {
+    if ((cols * step) / spanS >= 8) return step
+  }
+  return STEPS_S[STEPS_S.length - 1]!
+}
+
+export function textBar(span: Span, block: Block, cols: number): string {
+  if (cols < 1) return ''
+  const dur = block.endMs - block.startMs
+  if (dur <= 0) return '█'
+  const from = Math.min(cols - 1, Math.floor(((span.startMs - block.startMs) / dur) * cols))
+  const len = Math.min(cols - from, Math.max(1, Math.round(((span.endMs - span.startMs) / dur) * cols)))
+  return ' '.repeat(from) + '█'.repeat(len)
+}
+
+function formatTick(s: number): string {
+  if (s === 0) return '0'
+  const h = Math.floor(s / 3600)
+  const m = Math.floor((s % 3600) / 60)
+  const sec = s % 60
+  return `${h ? `${h}h` : ''}${m ? `${m}m` : ''}${sec ? `${sec}s` : ''}`
+}
+
+function axisTicks(spanS: number, cols: number): { col: number; t: number; label: string }[] {
+  const step = tickStepS(spanS, cols)
+  const ticks: { col: number; t: number; label: string }[] = []
+  let end = 0
+  for (let t = 0; t <= spanS; t += step) {
+    const col = spanS <= 0 ? 0 : Math.floor((t / spanS) * cols)
+    const label = formatTick(t)
+    if (col + label.length > cols) continue
+    if (end > 0 && col <= end) continue
+    ticks.push({ col, t, label })
+    end = col + label.length
+  }
+  return ticks
+}
+
+export function axisLine(spanS: number, cols: number): string {
+  let out = ''
+  for (const { col, label } of axisTicks(spanS, cols)) {
+    out += ' '.repeat(col - out.length) + label
+  }
+  return out
+}
+
+export function barSvg(span: Span, block: Block, px: number, color: string): string {
+  const dur = block.endMs - block.startMs
+  const x = dur <= 0 ? 0 : Math.min(px - 3, Math.floor(((span.startMs - block.startMs) / dur) * px))
+  const width = dur <= 0 ? 3 : Math.min(px - x, Math.max(3, Math.round(((span.endMs - span.startMs) / dur) * px)))
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${px}" height="10" viewBox="0 0 ${px} 10"><rect x="${x}" y="1" width="${width}" height="8" rx="2" fill="${color}"/></svg>`
+}
+
+export function axisSvg(spanS: number, cols: number, px: number): string {
+  const ticks = axisTicks(spanS, cols).map(({ t, label }) => {
+    const x = spanS <= 0 ? 0 : Math.floor((t / spanS) * px)
+    return `<text x="${x}" y="11" font-size="11" fill="#888888">${label}</text>`
+  })
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${px}" height="14" viewBox="0 0 ${px} 14">${ticks.join('')}</svg>`
+}
+
+export function Timeline({ E, w, rows, runs, calls, subs, nowMs, isOpen, onToggle, onOpen }: {
+  E: Els; w: number; rows: Row[]; runs: RunView[]; calls: DirectCall[]; subs: SubagentView[]; nowMs: number
+  isOpen: (id: string) => boolean
+  onToggle: (id: string) => void | Promise<unknown>
+  onOpen: (id: string) => void | Promise<unknown>
+}) {
+  const { Box, Text, Button, Svg } = E
+  const { spans, untimed } = buildSpans(rows, runs, calls, subs, nowMs)
+  const blocks = buildBlocks(spans)
+  const narrow = w < 50
+  const nameW = Math.min(24, Math.floor(w * 0.35))
+  const cols = Math.max(10, narrow ? w : w - nameW - 3)
+  const px = cols * 7
+  const open = isOpen('timeline')
+  const shown = open ? blocks : blocks.slice(0, 3)
+
+  return (
+    <Box flexDirection="column">
+      {blocks.length === 0 ? (
+        <Text dimColor>Nothing to chart yet.</Text>
+      ) : null}
+      {shown.map(block => {
+        const dur = block.endMs - block.startMs
+        const n = block.spans.length
+        const axis = Svg
+          ? <Svg source={axisSvg(dur / 1000, cols, px)} alt="time axis" width={px} height={14} />
+          : <Text dimColor>{axisLine(dur / 1000, cols)}</Text>
+        return (
+          <Box key={`block-${block.startMs}`} flexDirection="column" marginBottom={1}>
+            <Text bold>{`${feedTime(block.startMs)} · ${clockTime(dur)} · ${n} agent${n === 1 ? '' : 's'}`}</Text>
+            {block.spans.map(span => {
+              const limit = (narrow ? w : nameW) - 2
+              const name = span.row.name.length > limit
+                ? `${span.row.name.slice(0, Math.max(0, limit - 1))}…`
+                : span.row.name
+              const colour = span.row.state === 'failed' ? BAD : hueOf(span.row.hue).color
+              // An array, not a fragment: a fragment lays out as its own column, putting the name under the glyph.
+              const label = [
+                <Text key="glyph" color={colour}>{`${GLYPH[span.row.state]} `}</Text>,
+                <Button key={`row-${span.row.id}`} plain label={name} onPress={() => onOpen(span.row.id)} />,
+              ]
+              const bar = Svg
+                ? <Svg source={barSvg(span, block, px, colour)} alt={name} width={px} height={10} />
+                : <Text color={colour}>{textBar(span, block, cols)}</Text>
+              return narrow ? (
+                <Box key={`span-${span.row.id}`} flexDirection="column">
+                  <Box flexDirection="row">{label}</Box>
+                  {bar}
+                </Box>
+              ) : (
+                <Box key={`span-${span.row.id}`} flexDirection="row">
+                  <Box width={nameW} flexShrink={0} flexDirection="row">{label}</Box>
+                  <Box width={1} />
+                  {bar}
+                </Box>
+              )
+            })}
+            {narrow ? axis : (
+              <Box flexDirection="row">
+                <Box width={nameW + 1} flexShrink={0} />
+                {axis}
+              </Box>
+            )}
+            {block.alone ? (
+              <Text dimColor wrap="wrap">
+                {`${block.alone.name} ${block.alone.open ? 'has run alone for' : 'ran alone for'} ${clockTime(block.alone.ms)}`}
+              </Text>
+            ) : null}
+          </Box>
+        )
+      })}
+      {blocks.length > 3 ? (
+        <Button
+          key="timeline-older"
+          plain
+          label={open ? 'Hide earlier' : `Show ${blocks.length - 3} earlier`}
+          onPress={() => onToggle('timeline')}
+        />
+      ) : null}
+      {untimed > 0 ? (
+        <Text dimColor>{`${untimed} agent${untimed === 1 ? ' has' : 's have'} no recorded times`}</Text>
+      ) : null}
+    </Box>
+  )
+}

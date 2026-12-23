@@ -42,6 +42,7 @@ import {
 } from './subagents'
 import { tokensOf } from './cards'
 import { Detail, Header, History, Now } from './views'
+import { Timeline } from './timeline'
 import type { Tab } from './views'
 import { buildAlerts, buildFeed, buildHistory, buildRows, openAlerts, statusText } from './members'
 import {
@@ -624,6 +625,8 @@ export function toTaskView(t: any): TaskView {
     mode: t.mode === 'goal' || t.mode === 'swarm' ? t.mode : '',
     swarm: toSwarmView(t.swarm),
     attemptElapsedS: typeof t.attempt_elapsed_s === 'number' ? t.attempt_elapsed_s : 0,
+    startedAtMs: typeof t.start_ms === 'number' ? t.start_ms : 0,
+    endedAtMs: typeof t.end_ms === 'number' ? t.end_ms : 0,
     filesTotal: typeof t.files_total === 'number' ? t.files_total : 0,
     files: Array.isArray(t.files)
       ? t.files
@@ -1263,7 +1266,7 @@ export const register: Register = on => {
     const history = buildHistory(rows)
     const finished = rows.filter(r => r.state === 'done' || r.state === 'failed').length
     const live = rows.length - finished
-    const tab: Tab = view.tab === 'history' || view.tab === 'handoffs' ? view.tab : 'now'
+    const tab: Tab = view.tab === 'history' || view.tab === 'timeline' || view.tab === 'handoffs' ? view.tab : 'now'
 
     const setView = (patch: Partial<typeof NO_VIEW>) => update($, viewAtom, v => ({ ...v, ...patch }))
     const isOpen = (id: string) => view.open.includes(id)
@@ -1316,6 +1319,13 @@ export const register: Register = on => {
       )
     } else if (tab === 'history') {
       body = <History E={E} w={w} runs={runs} entries={history} isOpen={isOpen} onToggle={onToggle} onOpen={onOpen} />
+    } else if (tab === 'timeline') {
+      body = (
+        <Timeline
+          E={E} w={w} rows={rows} runs={runs} calls={calls} subs={subagents} nowMs={nowMs}
+          isOpen={isOpen} onToggle={onToggle} onOpen={onOpen}
+        />
+      )
     } else if (tab === 'handoffs') {
       body = handoffs ?? <Text dimColor>No saved handoff yet.</Text>
     } else {

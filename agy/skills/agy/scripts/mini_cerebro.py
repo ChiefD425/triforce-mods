@@ -480,6 +480,8 @@ class RunPublisher:
                 "phase": td["phase"],
                 "attempts": td["attempts"],
                 "elapsed_s": elapsed,
+                "start_ms": int(td["start_time"] * 1000) if td["start_time"] else 0,
+                "end_ms": int(td["end_time"] * 1000) if td["end_time"] else 0,
                 "attempt_elapsed_s": int(now - td["attempt_start"]) if td["status"] == "running" and td["attempt_start"] else 0,
                 "timeout_s": td["timeout_s"],
                 "verdict": td["verdict"],

@@ -4,9 +4,9 @@ import { feedTime, taskId } from './members'
 import type { Alert, FeedItem, HistoryEntry, Row } from './members'
 
 export type Els = { Box: any; Text: any; Button: any; Svg: any | null }
-export type Tab = 'now' | 'history' | 'handoffs'
+export type Tab = 'now' | 'history' | 'timeline' | 'handoffs'
 export const HISTORY_LIMIT = 20
-const GLYPH: Record<Row['state'], string> = { working: '●', checking: '◐', queued: '○', done: '✓', failed: '✗' }
+export const GLYPH: Record<Row['state'], string> = { working: '●', checking: '◐', queued: '○', done: '✓', failed: '✗' }
 type Act = () => void | Promise<unknown>
 
 function findAgent(rowId: string, runs: RunView[], calls: DirectCall[], subs: SubagentView[]) {
@@ -118,6 +118,7 @@ export function Header({ E, w, status, alertCount, tab, counts, onTab }: {
   const tabs: { id: Tab; label: string }[] = [
     { id: 'now', label: counts.now > 0 ? `Now ${counts.now}` : 'Now' },
     { id: 'history', label: counts.history > 0 ? `History ${counts.history}` : 'History' },
+    { id: 'timeline', label: 'Timeline' },
     { id: 'handoffs', label: counts.handoffs > 0 ? `Handoffs ${counts.handoffs}` : 'Handoffs' },
   ]
   return (

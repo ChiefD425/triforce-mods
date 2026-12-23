@@ -93,6 +93,7 @@ if not snapshot_recorded:
         assert live_task["key"] == "task-pass-1"
         assert live_task["status"] == "running", f"Expected task status 'running', got {live_task.get('status')}"
         assert live_task["attempts"] == 1, f"Expected attempts 1, got {live_task.get('attempts')}"
+        assert live_task["start_ms"] > 0 and live_task["end_ms"] == 0
 
         # 2. Assert final run file in runs_dir
         run_files = list(runs_dir.glob("*.json"))
@@ -111,7 +112,8 @@ if not snapshot_recorded:
         expected_task_keys = {
             "key", "title", "owns", "group", "engine", "model", "status", "phase", "attempts",
             "elapsed_s", "attempt_elapsed_s", "timeout_s", "verdict", "check_output_tail",
-            "check_output", "files", "files_total", "taskdir", "log", "tokens", "usage"
+            "check_output", "files", "files_total", "taskdir", "log", "tokens", "usage",
+            "start_ms", "end_ms"
         }
         assert set(final_data["tasks"][0].keys()) == expected_task_keys, f"Mismatch in task keys: {set(final_data['tasks'][0].keys()) ^ expected_task_keys}"
 
@@ -139,6 +141,7 @@ if not snapshot_recorded:
         assert t["verdict"] == "PASS", f"Expected verdict 'PASS', got {t.get('verdict')}"
         assert t["attempts"] == 1
         assert t["timeout_s"] == 30
+        assert t["end_ms"] >= t["start_ms"] > 0
         assert t["check_output_tail"] == []
         assert t["tokens"] == 0
         assert isinstance(t["elapsed_s"], int)

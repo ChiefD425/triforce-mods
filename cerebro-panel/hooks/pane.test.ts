@@ -17,11 +17,11 @@ async function mountRun($: any, on: any) {
   const run = {
     run_id: 'r1', run_name: 'parser fixes', state: 'live', started_at: at(0), elapsed_s: 90, pass: 1, fail: 1, finished: false, tokens: 0,
     tasks: [
-      { ...base, key: 'exporter', title: 'Escape commas', status: 'failed', verdict: 'FAIL', attempts: 2, elapsed_s: 60, owns: ['src/exporter.py'],
+      { ...base, key: 'exporter', title: 'Escape commas', status: 'failed', verdict: 'FAIL', attempts: 2, elapsed_s: 60, start_ms: now + 1000, end_ms: now + 60000, owns: ['src/exporter.py'],
         files: [{ path: 'src/exporter.py', add: 12, del: 3 }], files_total: 1, check_output: ['E  assert 1 == 2'], log: '/w/logs/exporter.log' },
-      { ...base, key: 'parser', title: 'Handle empty cells', status: 'running', phase: 'checking', attempts: 1, elapsed_s: 30, attempt_elapsed_s: 30 },
+      { ...base, key: 'parser', title: 'Handle empty cells', status: 'running', phase: 'checking', attempts: 1, elapsed_s: 30, attempt_elapsed_s: 30, start_ms: now + 2000 },
       { ...base, key: 'docs', status: 'queued', attempts: 0, elapsed_s: 0 },
-      { ...base, key: 'tests', status: 'done', verdict: 'PASS', attempts: 1, elapsed_s: 20 },
+      { ...base, key: 'tests', status: 'done', verdict: 'PASS', attempts: 1, elapsed_s: 20, start_ms: now + 3000, end_ms: now + 23000 },
     ],
     events: [
       { seq: 1, t: at(0), key: '', kind: 'run-start', attempt: 0, text: '4 tasks' },
@@ -160,4 +160,19 @@ test('a live subagent card keeps its long description, steps and crab', async ($
   expect(t).toContain('code-reviewer')
   expect(t).toContain('Step 2 · ')
   expect(t).toContain('Reading importer.ts')
+})
+
+test('Timeline charts each started agent and opens its detail', async ($, on) => {
+  const { ui, text } = await mountRun($, on)
+  await ui.press({ key: 'tab-timeline' })
+  const t = await text()
+  for (const part of ['row-task:r1:exporter', 'row-task:r1:parser', 'row-task:r1:tests', '3 agents', '█']) {
+    expect(t, part).toContain(part)
+  }
+  expect(t).not.toContain('row-task:r1:docs')
+  expect(t).not.toContain('no recorded times')
+  await ui.press({ key: 'row-task:r1:tests' })
+  const detail = await text()
+  expect(detail).toContain('← Back')
+  expect(detail).not.toContain('3 agents')
 })

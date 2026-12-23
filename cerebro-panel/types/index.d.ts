@@ -33,6 +33,9 @@ export type TaskView = {
   group?: string
   phase?: string
   attemptElapsedS?: number
+  /** Epoch ms of the first attempt's start and the task's end; 0 when the runner recorded none. */
+  startedAtMs?: number
+  endedAtMs?: number
   log?: string
   files?: ChangedFile[]
   filesTotal?: number
