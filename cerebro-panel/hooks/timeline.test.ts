@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 import { toTaskView } from './register'
-import { axisLine, axisSvg, barSvg, buildBlocks, buildSpans, textBar, tickStepS } from './timeline'
+import { axisLine, axisSvg, barSvg, buildBlocks, buildSpans, CLAUDE, claudeSummary, laneCells, laneSvg, spanColor, textBar, tickStepS } from './timeline'
 import type { Span } from './timeline'
 
 const row = (id: string, state = 'done'): any => ({
@@ -103,4 +103,35 @@ test('axisSvg places the same labels as the text axis', () => {
   const svg = axisSvg(240, 40, 280)
   expect(svg).toContain('<text x="70" y="11" font-size="11" fill="#888888">1m</text>')
   expect(svg).not.toContain('>4m<')
+})
+
+const turn = (id: string, fromS: number, toS: number, state = 'done'): Span => ({ ...span(id, fromS, toS), row: { ...row(id, state), source: 'main' } })
+
+test('red means failed: finished turns are neutral and no agent wears the failure colour', () => {
+  expect(spanColor(turn('t', 0, 1).row)).toBe(CLAUDE)
+  expect(spanColor(turn('t', 0, 1, 'failed').row)).toBe('#dc2626')
+  expect(spanColor(row('a', 'failed'))).toBe('#dc2626')
+  for (let hue = 0; hue < 16; hue++) expect(spanColor({ ...row('a'), hue })).not.toBe('#dc2626')
+})
+
+test('claudeSummary counts overlap once and ignores agents', () => {
+  expect(claudeSummary([span('a', 0, 100)])).toBe('')
+  expect(claudeSummary([turn('fix it', 0, 65), span('a', 0, 500)])).toBe('Claude working 1:05: fix it')
+  expect(claudeSummary([turn('one', 0, 60), turn('two', 30, 120), turn('three', 180, 200), span('a', 0, 900)]))
+    .toBe('Claude working 2:20, between turns 1:00. Longest turn 1:30: two')
+})
+
+test('the lane holds every turn in one line, failures on top', () => {
+  const spans = [turn('a', 0, 20), turn('bad', 40, 60, 'failed'), turn('c', 50, 80)]
+  const block = buildBlocks([...spans, span('agent', 0, 100)])[0]!
+  expect(laneCells(spans, block, 10)).toEqual([
+    { text: '██', color: CLAUDE },
+    { text: '  ', color: '' },
+    { text: '██', color: '#dc2626' },
+    { text: '██', color: CLAUDE },
+  ])
+  expect(laneCells(spans, block, 0)).toEqual([])
+  const svg = laneSvg(spans, block, 200)
+  expect(svg.match(/<rect /g)!.length).toBe(3)
+  expect(svg.lastIndexOf('#dc2626')).toBeGreaterThan(svg.lastIndexOf(CLAUDE))
 })

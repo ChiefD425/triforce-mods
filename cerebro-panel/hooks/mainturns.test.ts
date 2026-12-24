@@ -103,8 +103,11 @@ test('main turn appears on Timeline and not on Now', async ($, on) => {
 
   await ui.press({ key: 'tab-timeline' })
   const timeline = JSON.stringify(await ui.drawn())
-  expect(timeline).toMatch(/Claude: fix the parser/)
+  expect(timeline).toMatch(/Claude working 0:00: fix the parser/)
   expect(timeline).toMatch(/1 Claude turn/)
+  expect(timeline).not.toContain('row-main:t1')
+  await ui.press({ key: 'lane-1000000' })
+  expect(JSON.stringify(await ui.drawn())).toContain('row-main:t1')
 
   await ui.press({ key: 'tab-now' })
   const now = JSON.stringify(await ui.drawn())

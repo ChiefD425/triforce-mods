@@ -100,7 +100,7 @@ export function buildSpans(
     const row: Row = {
       id: `main:${turn.turnId}`,
       source: 'main',
-      name: `Claude: ${turn.prompt}`,
+      name: turn.prompt,
       title: '',
       state: open ? 'working' : turn.status,
       who: shortModel(turn.model),
@@ -172,13 +172,95 @@ export function tickStepS(spanS: number, cols: number): number {
   return STEPS_S[STEPS_S.length - 1]!
 }
 
-export function textBar(span: Span, block: Block, cols: number): string {
-  if (cols < 1) return ''
+export const CLAUDE = '#7d8590'
+
+export function spanColor(row: Row): string {
+  if (row.state === 'failed') return BAD
+  if (row.source === 'main') return CLAUDE
+  const color = hueOf(row.hue).color
+  return color === BAD ? '#0891b2' : color
+}
+
+function busyMs(spans: Span[]): number {
+  const sorted = [...spans].sort((a, b) => a.startMs - b.startMs)
+  let busy = 0
+  let curStart = 0
+  let curEnd = 0
+  for (let i = 0; i < sorted.length; i++) {
+    const s = sorted[i]!
+    if (i === 0) {
+      curStart = s.startMs
+      curEnd = s.endMs
+    } else if (s.startMs <= curEnd) {
+      if (s.endMs > curEnd) curEnd = s.endMs
+    } else {
+      busy += curEnd - curStart
+      curStart = s.startMs
+      curEnd = s.endMs
+    }
+  }
+  if (sorted.length > 0) busy += curEnd - curStart
+  return busy
+}
+
+export function claudeSummary(spans: Span[]): string {
+  const main = spans.filter(s => s.row.source === 'main')
+  if (main.length === 0) return ''
+  const busy = busyMs(main)
+  if (main.length === 1) return `Claude working ${clockTime(busy)}: ${main[0]!.row.name}`
+  let minStart = main[0]!.startMs
+  let maxEnd = main[0]!.endMs
+  let longest = main[0]!
+  for (let i = 1; i < main.length; i++) {
+    const s = main[i]!
+    if (s.startMs < minStart) minStart = s.startMs
+    if (s.endMs > maxEnd) maxEnd = s.endMs
+    const dur = s.endMs - s.startMs
+    const best = longest.endMs - longest.startMs
+    if (dur > best || (dur === best && s.startMs < longest.startMs)) longest = s
+  }
+  const between = (maxEnd - minStart) - busy
+  return `Claude working ${clockTime(busy)}, between turns ${clockTime(between)}. Longest turn ${clockTime(longest.endMs - longest.startMs)}: ${longest.row.name}`
+}
+
+function barCells(span: Span, block: Block, cols: number): { from: number; len: number } {
   const dur = block.endMs - block.startMs
-  if (dur <= 0) return '█'
+  if (dur <= 0) return { from: 0, len: 1 }
   const from = Math.min(cols - 1, Math.floor(((span.startMs - block.startMs) / dur) * cols))
   const len = Math.min(cols - from, Math.max(1, Math.round(((span.endMs - span.startMs) / dur) * cols)))
+  return { from, len }
+}
+
+export function textBar(span: Span, block: Block, cols: number): string {
+  if (cols < 1) return ''
+  const { from, len } = barCells(span, block, cols)
   return ' '.repeat(from) + '█'.repeat(len)
+}
+
+export function laneCells(spans: Span[], block: Block, cols: number): { text: string; color: string }[] {
+  if (cols < 1) return []
+  const cells = Array.from({ length: cols }, () => '')
+  const ordered = [
+    ...spans.filter(s => s.row.state !== 'failed'),
+    ...spans.filter(s => s.row.state === 'failed'),
+  ]
+  for (const span of ordered) {
+    const { from, len } = barCells(span, block, cols)
+    const color = spanColor(span.row)
+    for (let i = from; i < from + len; i++) cells[i] = color
+  }
+  const runs: { text: string; color: string }[] = []
+  for (const color of cells) {
+    const ch = color ? '█' : ' '
+    const last = runs[runs.length - 1]
+    if (last && last.color === color) {
+      last.text += ch
+    } else {
+      runs.push({ text: ch, color })
+    }
+  }
+  if (runs.length > 0 && runs[runs.length - 1]!.color === '') runs.pop()
+  return runs
 }
 
 function formatTick(s: number): string {
@@ -212,11 +294,24 @@ export function axisLine(spanS: number, cols: number): string {
   return out
 }
 
-export function barSvg(span: Span, block: Block, px: number, color: string): string {
+function barRect(span: Span, block: Block, px: number, color: string): string {
   const dur = block.endMs - block.startMs
   const x = dur <= 0 ? 0 : Math.min(px - 3, Math.floor(((span.startMs - block.startMs) / dur) * px))
   const width = dur <= 0 ? 3 : Math.min(px - x, Math.max(3, Math.round(((span.endMs - span.startMs) / dur) * px)))
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${px}" height="10" viewBox="0 0 ${px} 10"><rect x="${x}" y="1" width="${width}" height="8" rx="2" fill="${color}"/></svg>`
+  return `<rect x="${x}" y="1" width="${width}" height="8" rx="2" fill="${color}"/>`
+}
+
+export function barSvg(span: Span, block: Block, px: number, color: string): string {
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${px}" height="10" viewBox="0 0 ${px} 10">${barRect(span, block, px, color)}</svg>`
+}
+
+export function laneSvg(spans: Span[], block: Block, px: number): string {
+  const ordered = [
+    ...spans.filter(s => s.row.state !== 'failed'),
+    ...spans.filter(s => s.row.state === 'failed'),
+  ]
+  const rects = ordered.map(s => barRect(s, block, px, spanColor(s.row))).join('')
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${px}" height="10" viewBox="0 0 ${px} 10">${rects}</svg>`
 }
 
 export function axisSvg(spanS: number, cols: number, px: number): string {
@@ -237,8 +332,9 @@ export function Timeline({ E, w, rows, runs, calls, subs, nowMs, turns, isOpen, 
   const { spans, untimed } = buildSpans(rows, runs, calls, subs, nowMs, turns)
   const blocks = buildBlocks(spans)
   const narrow = w < 50
+  const durW = 8
   const nameW = Math.min(24, Math.floor(w * 0.35))
-  const cols = Math.max(10, narrow ? w : w - nameW - 3)
+  const cols = Math.max(10, narrow ? w : w - nameW - 3 - durW)
   const px = cols * 7
   const open = isOpen('timeline')
   const shown = open ? blocks : blocks.slice(0, 3)
@@ -250,63 +346,103 @@ export function Timeline({ E, w, rows, runs, calls, subs, nowMs, turns, isOpen, 
       ) : null}
       {shown.map(block => {
         const dur = block.endMs - block.startMs
-        const agentCount = block.spans.filter(s => s.row.source !== 'main').length
-        const turnCount = block.spans.length - agentCount
+        const main = block.spans.filter(s => s.row.source === 'main')
+        const agents = block.spans.filter(s => s.row.source !== 'main')
         const header = [
           feedTime(block.startMs),
           clockTime(dur),
-          ...(agentCount > 0 ? [`${agentCount} agent${agentCount === 1 ? '' : 's'}`] : []),
-          ...(turnCount > 0 ? [`${turnCount} Claude turn${turnCount === 1 ? '' : 's'}`] : []),
+          ...(agents.length > 0 ? [`${agents.length} agent${agents.length === 1 ? '' : 's'}`] : []),
+          ...(main.length > 0 ? [`${main.length} Claude turn${main.length === 1 ? '' : 's'}`] : []),
         ].join(' · ')
         const axis = Svg
           ? <Svg source={axisSvg(dur / 1000, cols, px)} alt="time axis" width={px} height={14} />
           : <Text dimColor>{axisLine(dur / 1000, cols)}</Text>
+        const renderRow = (span: Span) => {
+          const limit = (narrow ? w - durW : nameW) - 2
+          const name = span.row.name.length > limit
+            ? `${span.row.name.slice(0, Math.max(0, limit - 1))}…`
+            : span.row.name
+          const isMain = span.row.source === 'main'
+          const colour = spanColor(span.row)
+          // An array, not a fragment: a fragment lays out as its own column, putting the name under the glyph.
+          const label = [
+            <Text key="glyph" color={colour}>{`${GLYPH[span.row.state]} `}</Text>,
+            <Button key={`row-${span.row.id}`} plain label={name} onPress={() => (isMain ? onToggle(span.row.id) : onOpen(span.row.id))} />,
+          ]
+          const bar = Svg
+            ? <Svg source={barSvg(span, block, px, colour)} alt={name} width={px} height={10} />
+            : <Text color={colour}>{textBar(span, block, cols)}</Text>
+          const durText = <Text dimColor>{` ${clockTime(span.endMs - span.startMs)}`}</Text>
+          const detail = isMain && isOpen(span.row.id) ? (
+            <Text key={`detail-${span.row.id}`} dimColor wrap="wrap">
+              {[span.row.name, span.row.who, span.row.meta].filter(Boolean).join(' · ')}
+            </Text>
+          ) : null
+          return narrow ? (
+            <Box key={`span-${span.row.id}`} flexDirection="column">
+              <Box flexDirection="row">{label}{durText}</Box>
+              {bar}
+              {detail}
+            </Box>
+          ) : (
+            <Box key={`span-${span.row.id}`} flexDirection="column">
+              <Box flexDirection="row">
+                <Box width={nameW} flexShrink={0} flexDirection="row">{label}</Box>
+                <Box width={1} />
+                {Svg ? bar : <Box width={cols} flexShrink={0}>{bar}</Box>}
+                {durText}
+              </Box>
+              {detail}
+            </Box>
+          )
+        }
+        const laneKey = `lane-${block.startMs}`
+        const laneOpen = isOpen(laneKey)
+        const lane = main.length > 0 ? (() => {
+          const laneLabel = [
+            <Text key="glyph" color={CLAUDE}>{`${laneOpen ? '▾' : '▸'} `}</Text>,
+            <Button key={laneKey} plain label="Claude" onPress={() => onToggle(laneKey)} />,
+          ]
+          const laneBar = Svg
+            ? <Svg source={laneSvg(main, block, px)} alt="Claude turns" width={px} height={10} />
+            : (
+              <Box flexDirection="row">
+                {laneCells(main, block, cols).map((run, i) => (
+                  run.color ? <Text key={i} color={run.color}>{run.text}</Text> : <Text key={i}>{run.text}</Text>
+                ))}
+              </Box>
+            )
+          const laneDur = <Text dimColor>{` ${clockTime(busyMs(main))}`}</Text>
+          return narrow ? (
+            <Box key={laneKey} flexDirection="column">
+              <Box flexDirection="row">{laneLabel}{laneDur}</Box>
+              {laneBar}
+            </Box>
+          ) : (
+            <Box key={laneKey} flexDirection="row">
+              <Box width={nameW} flexShrink={0} flexDirection="row">{laneLabel}</Box>
+              <Box width={1} />
+              {Svg ? laneBar : <Box width={cols} flexShrink={0}>{laneBar}</Box>}
+              {laneDur}
+            </Box>
+          )
+        })() : null
+        const summary = claudeSummary(block.spans)
         return (
           <Box key={`block-${block.startMs}`} flexDirection="column" marginBottom={1}>
             <Text bold>{header}</Text>
-            {block.spans.map(span => {
-              const limit = (narrow ? w : nameW) - 2
-              const name = span.row.name.length > limit
-                ? `${span.row.name.slice(0, Math.max(0, limit - 1))}…`
-                : span.row.name
-              const isMain = span.row.source === 'main'
-              const colour = span.row.state === 'failed' ? BAD : hueOf(span.row.hue).color
-              // An array, not a fragment: a fragment lays out as its own column, putting the name under the glyph.
-              const label = [
-                <Text key="glyph" color={colour}>{`${GLYPH[span.row.state]} `}</Text>,
-                <Button key={`row-${span.row.id}`} plain label={name} onPress={() => (isMain ? onToggle(span.row.id) : onOpen(span.row.id))} />,
-              ]
-              const bar = Svg
-                ? <Svg source={barSvg(span, block, px, colour)} alt={name} width={px} height={10} />
-                : <Text color={colour}>{textBar(span, block, cols)}</Text>
-              const detail = isMain && isOpen(span.row.id) ? (
-                <Text key={`detail-${span.row.id}`} dimColor>
-                  {[span.row.who, span.row.meta, clockTime(span.endMs - span.startMs)].filter(Boolean).join(' · ')}
-                </Text>
-              ) : null
-              return narrow ? (
-                <Box key={`span-${span.row.id}`} flexDirection="column">
-                  <Box flexDirection="row">{label}</Box>
-                  {bar}
-                  {detail}
-                </Box>
-              ) : (
-                <Box key={`span-${span.row.id}`} flexDirection="column">
-                  <Box flexDirection="row">
-                    <Box width={nameW} flexShrink={0} flexDirection="row">{label}</Box>
-                    <Box width={1} />
-                    {bar}
-                  </Box>
-                  {detail}
-                </Box>
-              )
-            })}
+            {lane}
+            {laneOpen ? main.map(renderRow) : null}
+            {agents.map(renderRow)}
             {narrow ? axis : (
               <Box flexDirection="row">
                 <Box width={nameW + 1} flexShrink={0} />
                 {axis}
               </Box>
             )}
+            {summary ? (
+              <Text dimColor wrap="wrap">{summary}</Text>
+            ) : null}
             {block.alone ? (
               <Text dimColor wrap="wrap">
                 {`${block.alone.name} ${block.alone.open ? 'has run alone for' : 'ran alone for'} ${clockTime(block.alone.ms)}`}
