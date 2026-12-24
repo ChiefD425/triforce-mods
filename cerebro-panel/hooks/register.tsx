@@ -26,8 +26,8 @@ function watchSwitch($: EngineInterface): void {
   })
 }
 
-import type { DirectCall, RunView, SwarmView, TaskView, Usage } from '../types'
-import type { SubagentView } from '../types'
+import type { DirectCall, MainTurn, RunView, SubagentView, SwarmView, TaskView, Usage } from '../types'
+import { completeTurn, startTurn, stepTurn } from './mainturns'
 import { handoffTitle, newestHandoffs, resumePrompt, parseResumeArgs } from './handoffs'
 import {
   applyAgentList,
@@ -112,6 +112,56 @@ export async function saveSubagents(
   } catch {}
 }
 
+export async function loadMainTurns($: EngineInterface, sessionId: string): Promise<MainTurn[]> {
+  try {
+    const raw = await $.store.get('mainturns')
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      const map = raw as Record<string, MainTurn[]>
+      const list = map[sessionId]
+      if (Array.isArray(list)) {
+        return list
+      }
+    }
+    return []
+  } catch {
+    return []
+  }
+}
+
+function newestMainTurnTime(turns: MainTurn[]): number {
+  let max = 0
+  for (const t of turns) {
+    if (typeof t.startedAtMs === 'number' && t.startedAtMs > max) max = t.startedAtMs
+  }
+  return max
+}
+
+export async function saveMainTurns(
+  $: EngineInterface,
+  sessionId: string,
+  list: MainTurn[]
+): Promise<void> {
+  try {
+    let map: Record<string, MainTurn[]> = {}
+    try {
+      const raw = await $.store.get('mainturns')
+      if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+        map = { ...(raw as Record<string, MainTurn[]>) }
+      }
+    } catch {}
+    map[sessionId] = list
+
+    const entries = Object.entries(map)
+    if (entries.length > 20) {
+      entries.sort((a, b) => newestMainTurnTime(b[1]) - newestMainTurnTime(a[1]))
+      const trimmed = Object.fromEntries(entries.slice(0, 20))
+      await $.store.set('mainturns', trimmed)
+    } else {
+      await $.store.set('mainturns', map)
+    }
+  } catch {}
+}
+
 
 const PANE = 'cerebro-runs'
 export const SESSION_START = Date.now()
@@ -160,6 +210,7 @@ let latestRuns: RunView[] = []
 let latestDirectCalls: DirectCall[] = []
 let latestRunsDir = ''
 let subagents: SubagentView[] = []
+let mainTurns: MainTurn[] = []
 let subagentSessionId = ''
 let latestQuota: Quota | null = null
 // Claude's own 5-hour and weekly limits, as the engine last measured them.
@@ -735,6 +786,7 @@ async function pollRuns($: EngineInterface): Promise<void> {
   if (id && id !== subagentSessionId) {
     subagentSessionId = id
     subagents = await loadSubagents($, id)
+    mainTurns = await loadMainTurns($, id)
     await update($, subagentsVersionAtom, n => n + 1)
   }
   if (!sessionStartResolved) {
@@ -1112,7 +1164,11 @@ export const register: Register = on => {
       sessionStartResolved = true
       sessionStartMs = await resolveSessionStart($, await $.clock.now())
     }
-    try { subagentSessionId = await $.session.id(); subagents = await loadSubagents($, subagentSessionId) } catch {}
+    try {
+      subagentSessionId = await $.session.id()
+      subagents = await loadSubagents($, subagentSessionId)
+      mainTurns = await loadMainTurns($, subagentSessionId)
+    } catch {}
     try { latestClaude = claudeQuotaFrom((await $.session.usage()).rateLimits) } catch {}
 
     ensurePolling($)
@@ -1207,7 +1263,20 @@ export const register: Register = on => {
     return next(e)
   }).catch(($, e, next) => next(e))
 
-  // Each model request of a subagent: its model, effort and tokens.
+  // Main-chat turn started.
+  on('turn.start', async ($, e, next) => {
+    if (switchedOff) return next(e)
+    const r = await next(e)
+    try {
+      if (!e.agentId) {
+        mainTurns = startTurn(mainTurns, e.turnId, e.text ?? '', await $.clock.now())
+        void update($, subagentsVersionAtom, n => n + 1)
+      }
+    } catch {}
+    return r
+  }).catch(($, e, next) => next(e))
+
+  // Each model request of a subagent or the main chat: its model, effort and tokens.
   on('turn.step', async function* ($, e, next) {
     if (switchedOff) return yield* next(e)
     const r = yield* next(e)
@@ -1217,23 +1286,34 @@ export const register: Register = on => {
         const effort = e.effort === undefined ? '' : String(e.effort)
         subagents = noteTurnStep(subagents, e.agentId, e.model ?? '', effort, r.usage ?? null, await $.clock.now())
         if (subagents !== before) void update($, subagentsVersionAtom, n => n + 1)
+      } else {
+        const before = mainTurns
+        mainTurns = stepTurn(mainTurns, e.turnId, e.model ?? '', r.usage ?? null, await $.clock.now())
+        if (mainTurns !== before) void update($, subagentsVersionAtom, n => n + 1)
       }
     } catch {}
     return r
   })
 
-  // A subagent's loop ended.
+  // A subagent's or main chat's turn ended.
   on('turn.complete', async ($, e, next) => {
     if (switchedOff) return next(e)
     const r = await next(e)
     try {
+      const failed = e.reason === 'error' || e.reason === 'refusal' || e.isAborted
       if (e.agentId) {
         const before = subagents
-        const failed = e.reason === 'error' || e.reason === 'refusal' || e.isAborted
         subagents = noteTurnComplete(subagents, e.agentId, failed, e.usage ?? null, await $.clock.now())
         if (subagents !== before) {
           void update($, subagentsVersionAtom, n => n + 1)
           if (subagentSessionId) void saveSubagents($, subagentSessionId, subagents)
+        }
+      } else {
+        const before = mainTurns
+        mainTurns = completeTurn(mainTurns, e.turnId, failed, e.usage ?? null, await $.clock.now())
+        if (mainTurns !== before) {
+          void update($, subagentsVersionAtom, n => n + 1)
+          if (subagentSessionId) void saveMainTurns($, subagentSessionId, mainTurns)
         }
       }
     } catch {}
@@ -1322,7 +1402,7 @@ export const register: Register = on => {
     } else if (tab === 'timeline') {
       body = (
         <Timeline
-          E={E} w={w} rows={rows} runs={runs} calls={calls} subs={subagents} nowMs={nowMs}
+          E={E} w={w} rows={rows} runs={runs} calls={calls} subs={subagents} nowMs={nowMs} turns={mainTurns}
           isOpen={isOpen} onToggle={onToggle} onOpen={onOpen}
         />
       )

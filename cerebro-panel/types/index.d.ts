@@ -106,6 +106,16 @@ export type SubagentView = {
   lastAtMs?: number
 }
 
+export type MainTurn = {
+  turnId: string
+  prompt: string
+  model: string
+  tokens: number
+  startedAtMs: number
+  endedAtMs: number
+  status: 'running' | 'done' | 'failed'
+}
+
 declare module 'claude-code' {
   interface PluginState {
     'cerebro-panel': {

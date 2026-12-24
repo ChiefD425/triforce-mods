@@ -1,5 +1,5 @@
-import type { DirectCall, RunView, SubagentView } from '../types'
-import { BAD, clockTime, hueOf } from './cards'
+import type { DirectCall, MainTurn, RunView, SubagentView } from '../types'
+import { BAD, clockTime, hueOf, shortModel, tokenText } from './cards'
 import { feedTime, taskId } from './members'
 import type { Row } from './members'
 import { GLYPH } from './views'
@@ -22,6 +22,7 @@ export function buildSpans(
   calls: DirectCall[],
   subs: SubagentView[],
   nowMs: number,
+  turns: MainTurn[] = [],
 ): { spans: Span[]; untimed: number } {
   const tasks = new Map<string, { task: RunView['tasks'][number]; run: RunView }>()
   for (const run of runs) {
@@ -92,6 +93,27 @@ export function buildSpans(
     }
   }
 
+  for (const turn of turns) {
+    if (turn.startedAtMs <= 0) continue
+    const open = turn.status === 'running'
+    const endMs = Math.max(turn.startedAtMs, open ? nowMs : turn.endedAtMs || turn.startedAtMs)
+    const row: Row = {
+      id: `main:${turn.turnId}`,
+      source: 'main',
+      name: `Claude: ${turn.prompt}`,
+      title: '',
+      state: open ? 'working' : turn.status,
+      who: shortModel(turn.model),
+      meta: turn.tokens > 0 ? `${tokenText(turn.tokens)} tokens` : '',
+      lead: '',
+      hue: 0,
+      seat: 0,
+      runId: '',
+      endedAtMs: turn.endedAtMs,
+    }
+    spans.push({ row, startMs: turn.startedAtMs, endMs, open })
+  }
+
   return { spans, untimed }
 }
 
@@ -105,8 +127,9 @@ function makeBlock(spans: Span[]): Block {
   }
 
   let alone: Block['alone'] = null
-  if (spans.length >= 2) {
-    const byEnd = [...spans].sort((a, b) => b.endMs - a.endMs)
+  const agents = spans.filter(s => s.row.source !== 'main')
+  if (agents.length >= 2) {
+    const byEnd = [...agents].sort((a, b) => b.endMs - a.endMs)
     const last = byEnd[0]!
     const second = byEnd[1]!
     const tail = last.endMs - second.endMs
@@ -204,14 +227,14 @@ export function axisSvg(spanS: number, cols: number, px: number): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${px}" height="14" viewBox="0 0 ${px} 14">${ticks.join('')}</svg>`
 }
 
-export function Timeline({ E, w, rows, runs, calls, subs, nowMs, isOpen, onToggle, onOpen }: {
-  E: Els; w: number; rows: Row[]; runs: RunView[]; calls: DirectCall[]; subs: SubagentView[]; nowMs: number
+export function Timeline({ E, w, rows, runs, calls, subs, nowMs, turns, isOpen, onToggle, onOpen }: {
+  E: Els; w: number; rows: Row[]; runs: RunView[]; calls: DirectCall[]; subs: SubagentView[]; nowMs: number; turns: MainTurn[]
   isOpen: (id: string) => boolean
   onToggle: (id: string) => void | Promise<unknown>
   onOpen: (id: string) => void | Promise<unknown>
 }) {
   const { Box, Text, Button, Svg } = E
-  const { spans, untimed } = buildSpans(rows, runs, calls, subs, nowMs)
+  const { spans, untimed } = buildSpans(rows, runs, calls, subs, nowMs, turns)
   const blocks = buildBlocks(spans)
   const narrow = w < 50
   const nameW = Math.min(24, Math.floor(w * 0.35))
@@ -227,37 +250,54 @@ export function Timeline({ E, w, rows, runs, calls, subs, nowMs, isOpen, onToggl
       ) : null}
       {shown.map(block => {
         const dur = block.endMs - block.startMs
-        const n = block.spans.length
+        const agentCount = block.spans.filter(s => s.row.source !== 'main').length
+        const turnCount = block.spans.length - agentCount
+        const header = [
+          feedTime(block.startMs),
+          clockTime(dur),
+          ...(agentCount > 0 ? [`${agentCount} agent${agentCount === 1 ? '' : 's'}`] : []),
+          ...(turnCount > 0 ? [`${turnCount} Claude turn${turnCount === 1 ? '' : 's'}`] : []),
+        ].join(' · ')
         const axis = Svg
           ? <Svg source={axisSvg(dur / 1000, cols, px)} alt="time axis" width={px} height={14} />
           : <Text dimColor>{axisLine(dur / 1000, cols)}</Text>
         return (
           <Box key={`block-${block.startMs}`} flexDirection="column" marginBottom={1}>
-            <Text bold>{`${feedTime(block.startMs)} · ${clockTime(dur)} · ${n} agent${n === 1 ? '' : 's'}`}</Text>
+            <Text bold>{header}</Text>
             {block.spans.map(span => {
               const limit = (narrow ? w : nameW) - 2
               const name = span.row.name.length > limit
                 ? `${span.row.name.slice(0, Math.max(0, limit - 1))}…`
                 : span.row.name
+              const isMain = span.row.source === 'main'
               const colour = span.row.state === 'failed' ? BAD : hueOf(span.row.hue).color
               // An array, not a fragment: a fragment lays out as its own column, putting the name under the glyph.
               const label = [
                 <Text key="glyph" color={colour}>{`${GLYPH[span.row.state]} `}</Text>,
-                <Button key={`row-${span.row.id}`} plain label={name} onPress={() => onOpen(span.row.id)} />,
+                <Button key={`row-${span.row.id}`} plain label={name} onPress={() => (isMain ? onToggle(span.row.id) : onOpen(span.row.id))} />,
               ]
               const bar = Svg
                 ? <Svg source={barSvg(span, block, px, colour)} alt={name} width={px} height={10} />
                 : <Text color={colour}>{textBar(span, block, cols)}</Text>
+              const detail = isMain && isOpen(span.row.id) ? (
+                <Text key={`detail-${span.row.id}`} dimColor>
+                  {[span.row.who, span.row.meta, clockTime(span.endMs - span.startMs)].filter(Boolean).join(' · ')}
+                </Text>
+              ) : null
               return narrow ? (
                 <Box key={`span-${span.row.id}`} flexDirection="column">
                   <Box flexDirection="row">{label}</Box>
                   {bar}
+                  {detail}
                 </Box>
               ) : (
-                <Box key={`span-${span.row.id}`} flexDirection="row">
-                  <Box width={nameW} flexShrink={0} flexDirection="row">{label}</Box>
-                  <Box width={1} />
-                  {bar}
+                <Box key={`span-${span.row.id}`} flexDirection="column">
+                  <Box flexDirection="row">
+                    <Box width={nameW} flexShrink={0} flexDirection="row">{label}</Box>
+                    <Box width={1} />
+                    {bar}
+                  </Box>
+                  {detail}
                 </Box>
               )
             })}

@@ -8,7 +8,7 @@ export const CALL_LONG_S = 900
 
 export type RowState = 'working' | 'checking' | 'queued' | 'done' | 'failed'
 export type Row = {
-  id: string; source: 'task' | 'call' | 'sub'; name: string; title: string; state: RowState
+  id: string; source: 'task' | 'call' | 'sub' | 'main'; name: string; title: string; state: RowState
   who: string; meta: string; lead: string; hue: number; seat: number; runId: string; endedAtMs: number
 }
 export type HistoryEntry = { id: string; runId: string; endedAtMs: number; rows: Row[] }
