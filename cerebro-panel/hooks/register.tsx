@@ -53,6 +53,7 @@ import {
   nextQuotaPollAt,
   parseQuota,
   QUOTA_COMMAND,
+  QUOTA_RETRY_MS,
   quotaColor,
   shouldPollQuota,
   showGeminiCard,
@@ -216,6 +217,13 @@ let latestQuota: Quota | null = null
 // Claude's own 5-hour and weekly limits, as the engine last measured them.
 let latestClaude: QuotaFamily | null = null
 let quotaPolledAt = 0
+// Every open session polls, so an idle one must cost next to nothing: after a minute without live work or
+// a turn, only every 5th tick runs.
+const IDLE_AFTER_TICKS = 30
+const IDLE_EVERY = 5
+let idleTicks = 0
+// The call log's text, reused until its size or mtime changes
+let callsCache: { stamp: string; text: string } | null = null
 let quotaInFlight = false
 let quotaFailing = false
 export function setSubagentsForTest(list: SubagentView[]): void { subagents = list }
@@ -745,10 +753,40 @@ async function recordPoll(
   }
 }
 
+function hasLiveWork(): boolean {
+  return (
+    latestRuns.some(r => r.state === 'live' && !r.isStale) ||
+    latestDirectCalls.some(c => c.state === 'live') ||
+    hasRunningBackground(subagents)
+  )
+}
+
+async function readCallsLog($: EngineInterface, home: string): Promise<string> {
+  const dir = `${home}/.cerebro`
+  let stamp = ''
+  try {
+    const f = (await $.fs.list(dir)).find(e => e.name === 'agy-calls.jsonl')
+    if (f) stamp = `${f.size}:${f.mtimeMs}`
+  } catch {
+    // no listing: read the file without the cache
+  }
+  if (stamp && callsCache?.stamp === stamp) return callsCache.text
+  try {
+    const lines = String(await $.fs.read(`${dir}/agy-calls.jsonl`)).split(/\r?\n/)
+    if (lines[lines.length - 1] === '') lines.pop()
+    const text = lines.slice(-2000).join('\n')
+    callsCache = stamp ? { stamp, text } : null
+    return text
+  } catch {
+    return ''
+  }
+}
+
 async function pollQuota($: EngineInterface): Promise<void> {
   if (!shouldPollQuota(quotaPolledAt, Date.now(), quotaInFlight)) {
     return
   }
+  if (idleTicks > IDLE_AFTER_TICKS && Date.now() - quotaPolledAt < QUOTA_RETRY_MS) return
   quotaInFlight = true
   quotaPolledAt = Date.now()
   let ok = false
@@ -803,7 +841,6 @@ async function pollRuns($: EngineInterface): Promise<void> {
       return
     }
     const runsDir = `${home}/.cerebro/runs`
-    const callsLog = `${home}/.cerebro/agy-calls.jsonl`
     latestRunsDir = runsDir
 
     let entries: any[]
@@ -886,17 +923,7 @@ async function pollRuns($: EngineInterface): Promise<void> {
       psText = ''
     }
 
-    let jsonlText = ''
-    try {
-      const rawLog = await $.fs.read(callsLog)
-      let lines = rawLog.split(/\r?\n/)
-      if (lines.length > 0 && lines[lines.length - 1] === '') {
-        lines.pop()
-      }
-      jsonlText = lines.slice(-2000).join('\n')
-    } catch {
-      jsonlText = ''
-    }
+    const jsonlText = await readCallsLog($, home)
 
     // Calls run inside a Cerebro task folder already have a task card.
     const cerebroDirs = new Set(selectedRuns.flatMap(r => r.tasks.map(t => t.taskdir)).filter(Boolean))
@@ -1067,6 +1094,8 @@ function ensurePolling($: EngineInterface): void {
   if (isPolling) return
   isPolling = true
   $.clock.every(2000, () => {
+    idleTicks = hasLiveWork() ? 0 : idleTicks + 1
+    if (idleTicks > IDLE_AFTER_TICKS && idleTicks % IDLE_EVERY !== 0) return
     void pollRuns($)
   })
   void pollRuns($)
@@ -1278,6 +1307,7 @@ export const register: Register = on => {
 
   // Each model request of a subagent or the main chat: its model, effort and tokens.
   on('turn.step', async function* ($, e, next) {
+    idleTicks = 0
     if (switchedOff) return yield* next(e)
     const r = yield* next(e)
     try {
