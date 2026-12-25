@@ -458,20 +458,37 @@ export function agyItemFromTask(task: TaskView, seat: number): AgyItem {
   }
 }
 
+// A call's name is its prompt's first line: drop the boilerplate every spec opens with.
+export function callName(head: string): string {
+  const clean = head.trim()
+    .replace(/^(\[[^\]]*\]\s*|#+\s*)+/, '')
+    .replace(/^do not use (any )?tools[.:]?\s*/i, '')
+    .replace(/^plan review only[.:]?\s*/i, 'Plan review: ')
+  return clean || head.trim() || '(no command)'
+}
+
+// Color follows the call, not its place in the list, which shifts as calls arrive. Never hue 0 (red means failed).
+function nameHue(name: string): number {
+  let h = 0
+  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0
+  return 1 + (h % (HUES.length - 1))
+}
+
 export function agyItemFromCall(call: DirectCall, seat: number): AgyItem {
   const phase: Phase = call.state === 'live' ? 'working' : call.state === 'done' ? 'done' : 'failed'
   const lead = call.state === 'live' ? 'Running' : call.state === 'done' ? 'Done' : call.state === 'fail' ? 'Failed' : 'Lost track of it'
   const folder = call.cwd ? (call.cwd.split(/[/\\]/).filter(Boolean).pop() ?? call.cwd) : ''
   const tokens = call.inputTokens + call.outputTokens
+  const name = callName(call.head || '')
   return {
     key: `call-${call.id}`,
-    title: call.head || '(no command)',
+    title: name,
     goal: '',
     who: [agyModel(call.model), folder].filter(Boolean).join(' · '),
     phase,
     lead,
     meta: [tokens > 0 ? `${tokenText(tokens)} tokens` : '', clockTime(call.elapsedS * 1000)].filter(Boolean).join(' · '),
-    hue: seat + AGY_HUE_OFFSET,
+    hue: nameHue(name),
     seat,
   }
 }

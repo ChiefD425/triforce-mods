@@ -203,24 +203,63 @@ function busyMs(spans: Span[]): number {
   return busy
 }
 
+export function turnTitle(prompt: string): string {
+  const t = prompt.replace(/^(?:(?:okay|ok|alright|all right|yeah|yes|no|so|well|um+|uh+)[,.!]\s*(?:so\b[,\s]*)?|(?:okay|ok) so\b[,\s]*)+/i, '')
+  return t ? t[0]!.toUpperCase() + t.slice(1) : prompt
+}
+
+export function longWords(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000))
+  if (s < 60) return `${s}s long`
+  const m = Math.floor(s / 60)
+  return m < 60 ? `${m}m long` : `${Math.floor(m / 60)}h ${m % 60}m long`
+}
+
+// Turns and agents oldest first; an agent that started during a turn follows that turn as its child.
+export function nestSpans(spans: Span[]): { span: Span; child: boolean }[] {
+  const main = spans.filter(s => s.row.source === 'main').sort((a, b) => a.startMs - b.startMs)
+  const others = spans.filter(s => s.row.source !== 'main').sort((a, b) => a.startMs - b.startMs)
+  const children = new Map<Span, Span[]>()
+  const top: Span[] = [...main]
+  for (const agent of others) {
+    let parent: Span | null = null
+    for (const m of main) {
+      if (m.startMs <= agent.startMs && agent.startMs <= m.endMs) parent = m
+    }
+    if (parent) {
+      const list = children.get(parent)
+      if (list) list.push(agent)
+      else children.set(parent, [agent])
+    } else {
+      top.push(agent)
+    }
+  }
+  top.sort((a, b) => a.startMs - b.startMs)
+  const out: { span: Span; child: boolean }[] = []
+  for (const s of top) {
+    out.push({ span: s, child: false })
+    const kids = children.get(s)
+    if (kids) {
+      for (const k of kids) out.push({ span: k, child: true })
+    }
+  }
+  return out
+}
+
 export function claudeSummary(spans: Span[]): string {
   const main = spans.filter(s => s.row.source === 'main')
   if (main.length === 0) return ''
   const busy = busyMs(main)
-  if (main.length === 1) return `Claude working ${clockTime(busy)}: ${main[0]!.row.name}`
+  if (main.length === 1) return `Claude working ${clockTime(busy)}`
   let minStart = main[0]!.startMs
   let maxEnd = main[0]!.endMs
-  let longest = main[0]!
   for (let i = 1; i < main.length; i++) {
     const s = main[i]!
     if (s.startMs < minStart) minStart = s.startMs
     if (s.endMs > maxEnd) maxEnd = s.endMs
-    const dur = s.endMs - s.startMs
-    const best = longest.endMs - longest.startMs
-    if (dur > best || (dur === best && s.startMs < longest.startMs)) longest = s
   }
   const between = (maxEnd - minStart) - busy
-  return `Claude working ${clockTime(busy)}, between turns ${clockTime(between)}. Longest turn ${clockTime(longest.endMs - longest.startMs)}: ${longest.row.name}`
+  return `Claude working ${clockTime(busy)}, between turns ${clockTime(between)}`
 }
 
 function barCells(span: Span, block: Block, cols: number): { from: number; len: number } {
@@ -333,7 +372,7 @@ export function Timeline({ E, w, rows, runs, calls, subs, nowMs, turns, isOpen, 
   const blocks = buildBlocks(spans)
   const narrow = w < 50
   const durW = 8
-  const nameW = Math.min(24, Math.floor(w * 0.35))
+  const nameW = Math.min(40, Math.floor(w * 0.4))
   const cols = Math.max(10, narrow ? w : w - nameW - 3 - durW)
   const px = cols * 7
   const open = isOpen('timeline')
@@ -348,24 +387,39 @@ export function Timeline({ E, w, rows, runs, calls, subs, nowMs, turns, isOpen, 
         const dur = block.endMs - block.startMs
         const main = block.spans.filter(s => s.row.source === 'main')
         const agents = block.spans.filter(s => s.row.source !== 'main')
+        const modelCounts = new Map<string, number>()
+        for (const s of main) {
+          if (s.row.who) modelCounts.set(s.row.who, (modelCounts.get(s.row.who) ?? 0) + 1)
+        }
+        let model = ''
+        let bestCount = 0
+        for (const [m, count] of modelCounts) {
+          if (count > bestCount) {
+            model = m
+            bestCount = count
+          }
+        }
         const header = [
-          feedTime(block.startMs),
-          clockTime(dur),
+          `Started ${feedTime(block.startMs)}`,
+          longWords(dur),
           ...(agents.length > 0 ? [`${agents.length} agent${agents.length === 1 ? '' : 's'}`] : []),
           ...(main.length > 0 ? [`${main.length} Claude turn${main.length === 1 ? '' : 's'}`] : []),
+          ...(model ? [model] : []),
         ].join(' · ')
         const axis = Svg
           ? <Svg source={axisSvg(dur / 1000, cols, px)} alt="time axis" width={px} height={14} />
           : <Text dimColor>{axisLine(dur / 1000, cols)}</Text>
-        const renderRow = (span: Span) => {
-          const limit = (narrow ? w - durW : nameW) - 2
-          const name = span.row.name.length > limit
-            ? `${span.row.name.slice(0, Math.max(0, limit - 1))}…`
-            : span.row.name
+        const renderRow = (span: Span, child: boolean) => {
           const isMain = span.row.source === 'main'
+          const rawName = isMain ? turnTitle(span.row.name) : span.row.name
+          const limit = (narrow ? w - durW : nameW) - 2 - (child ? 2 : 0)
+          const name = rawName.length > limit
+            ? `${rawName.slice(0, Math.max(0, limit - 1))}…`
+            : rawName
           const colour = spanColor(span.row)
           // An array, not a fragment: a fragment lays out as its own column, putting the name under the glyph.
           const label = [
+            ...(child ? [<Text key="nest" dimColor>{'└ '}</Text>] : []),
             <Text key="glyph" color={colour}>{`${GLYPH[span.row.state]} `}</Text>,
             <Button key={`row-${span.row.id}`} plain label={name} onPress={() => (isMain ? onToggle(span.row.id) : onOpen(span.row.id))} />,
           ]
@@ -373,10 +427,12 @@ export function Timeline({ E, w, rows, runs, calls, subs, nowMs, turns, isOpen, 
             ? <Svg source={barSvg(span, block, px, colour)} alt={name} width={px} height={10} />
             : <Text color={colour}>{textBar(span, block, cols)}</Text>
           const durText = <Text dimColor>{` ${clockTime(span.endMs - span.startMs)}`}</Text>
+          const extra = [span.row.who === model ? '' : span.row.who, span.row.meta].filter(Boolean).join(' · ')
           const detail = isMain && isOpen(span.row.id) ? (
-            <Text key={`detail-${span.row.id}`} dimColor wrap="wrap">
-              {[span.row.name, span.row.who, span.row.meta].filter(Boolean).join(' · ')}
-            </Text>
+            <Box key={`detail-${span.row.id}`} flexDirection="column" paddingLeft={4}>
+              <Text dimColor wrap="wrap">{span.row.name}</Text>
+              {extra ? <Text dimColor>{extra}</Text> : null}
+            </Box>
           ) : null
           return narrow ? (
             <Box key={`span-${span.row.id}`} flexDirection="column">
@@ -432,8 +488,7 @@ export function Timeline({ E, w, rows, runs, calls, subs, nowMs, turns, isOpen, 
           <Box key={`block-${block.startMs}`} flexDirection="column" marginBottom={1}>
             <Text bold>{header}</Text>
             {lane}
-            {laneOpen ? main.map(renderRow) : null}
-            {agents.map(renderRow)}
+            {laneOpen ? nestSpans(block.spans).map(n => renderRow(n.span, n.child)) : agents.map(s => renderRow(s, false))}
             {narrow ? axis : (
               <Box flexDirection="row">
                 <Box width={nameW + 1} flexShrink={0} />

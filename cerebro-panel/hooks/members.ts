@@ -1,5 +1,5 @@
 import type { DirectCall, RunView, SubagentView, TaskView } from '../types'
-import { agyItemFromCall, agyItemFromTask, clockTime, hueFor, shortModel, tokenText, tokensOf } from './cards'
+import { agyItemFromCall, agyItemFromTask, callName, clockTime, hueFor, shortModel, tokenText, tokensOf } from './cards'
 
 export const SLOW_SHARE = 0.8          // of an attempt's time limit
 export const RUNNER_QUIET_MS = 60_000  // the runner writes its file every 20 s
@@ -213,7 +213,7 @@ export function buildAlerts(runs: RunView[], calls: DirectCall[], subs: Subagent
 
   for (const call of calls) {
     const rowId = `call:${call.id}`
-    const name = call.head || '(no command)'
+    const name = callName(call.head || '')
     if (call.state === 'fail') {
       alerts.push({ id: `${rowId}:failed`, rowId, name, text: 'failed', settled: true })
     } else if (call.state === 'lost') {
@@ -298,7 +298,7 @@ export function buildFeed(runs: RunView[], calls: DirectCall[], subs: SubagentVi
   for (const call of calls) {
     if (typeof call.startedAtMs !== 'number' || call.startedAtMs <= 0) continue
     const rowId = `call:${call.id}`
-    const name = call.head || '(no command)'
+    const name = callName(call.head || '')
     items.push({ atMs: call.startedAtMs, rowId, name, text: 'started', tone: 'dim' })
     if (call.state !== 'live') {
       const endMs = call.startedAtMs + call.elapsedS * 1000

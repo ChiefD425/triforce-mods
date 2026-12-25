@@ -24,8 +24,9 @@ function sumUsage(usage: UsageCounts | null): number {
 }
 
 export function turnLabel(text: string): string {
-  const clean = text.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim().slice(0, 60)
-  return clean || 'continued turn'
+  const clean = text.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim()
+  if (!clean) return 'continued turn'
+  return clean.length > 300 ? `${clean.slice(0, 299)}…` : clean
 }
 
 export function startTurn(list: MainTurn[], turnId: string, text: string, nowMs: number): MainTurn[] {

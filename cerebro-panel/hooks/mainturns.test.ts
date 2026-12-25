@@ -13,9 +13,9 @@ const paneProps: RenderPropsOf['Pane'] = {
   view: {},
 }
 
-test('turnLabel strips tags, cuts to 60 chars, and defaults empty text', () => {
+test('turnLabel strips tags, cuts to 300 chars, and defaults empty text', () => {
   expect(turnLabel('<tag>hello   <b>world</b></tag>')).toBe('hello world')
-  expect(turnLabel('a'.repeat(80)).length).toBe(60)
+  expect(turnLabel('a'.repeat(400)).length).toBe(300)
   expect(turnLabel('')).toBe('continued turn')
   expect(turnLabel('  <x></x>  ')).toBe('continued turn')
 })
@@ -103,7 +103,7 @@ test('main turn appears on Timeline and not on Now', async ($, on) => {
 
   await ui.press({ key: 'tab-timeline' })
   const timeline = JSON.stringify(await ui.drawn())
-  expect(timeline).toMatch(/Claude working 0:00: fix the parser/)
+  expect(timeline).toMatch(/Claude working 0:00/)
   expect(timeline).toMatch(/1 Claude turn/)
   expect(timeline).not.toContain('row-main:t1')
   await ui.press({ key: 'lane-1000000' })
@@ -112,4 +112,21 @@ test('main turn appears on Timeline and not on Now', async ($, on) => {
   await ui.press({ key: 'tab-now' })
   const now = JSON.stringify(await ui.drawn())
   expect(now).not.toContain('fix the parser')
+})
+
+test('header says Claude is working during a turn', async ($, on) => {
+  mock.store(on, {})
+  mock.env(on, { USERPROFILE: '/home/user', OS: 'Linux' })
+  mock.clock(on, { now: 1_000_000 })
+  on('ui.panes', async () => ({ value: [] }))
+  on('ui.open', async () => ({ value: { isPlaced: true } }))
+  on('fs.list', async () => ({ value: [] }))
+  on('fs.read', async () => ({ value: '' }))
+  on('process.run', async () => ({ value: { exitCode: 0, stdout: '', stderr: '' } }))
+  on('turn.start', async (_$, e) => ({ turnId: e.turnId }))
+  on('turn.complete', async () => ({ text: '' }))
+
+  await $.turn.start({ turnId: 't1', text: 'fix the parser' } as never)
+  const ui = await $.ui.mount({ plugin: 'cerebro-panel', surface: 'terminal', component: 'Pane', requestId: 'cerebro-runs', props: paneProps })
+  expect(JSON.stringify(await ui.drawn())).toContain('Claude working')
 })

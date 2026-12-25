@@ -1375,11 +1375,13 @@ export const register: Register = on => {
       </Box>
     )
 
+    const claudeBusy = mainTurns[mainTurns.length - 1]?.status === 'running'
+    const status = [claudeBusy ? 'Claude working' : '', statusText(rows, waiting.length)].filter(Boolean).join(' · ')
     const header = (
       <Header
         E={E}
         w={w}
-        status={statusText(rows, waiting.length)}
+        status={status}
         alertCount={waiting.length}
         tab={tab}
         counts={{ now: live, history: finished, handoffs: latestHandoffs.length }}

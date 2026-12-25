@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 import { toTaskView } from './register'
-import { axisLine, axisSvg, barSvg, buildBlocks, buildSpans, CLAUDE, claudeSummary, laneCells, laneSvg, spanColor, textBar, tickStepS } from './timeline'
+import { axisLine, axisSvg, barSvg, buildBlocks, buildSpans, CLAUDE, claudeSummary, laneCells, laneSvg, longWords, nestSpans, spanColor, textBar, tickStepS, turnTitle } from './timeline'
 import type { Span } from './timeline'
 
 const row = (id: string, state = 'done'): any => ({
@@ -116,9 +116,9 @@ test('red means failed: finished turns are neutral and no agent wears the failur
 
 test('claudeSummary counts overlap once and ignores agents', () => {
   expect(claudeSummary([span('a', 0, 100)])).toBe('')
-  expect(claudeSummary([turn('fix it', 0, 65), span('a', 0, 500)])).toBe('Claude working 1:05: fix it')
+  expect(claudeSummary([turn('fix it', 0, 65), span('a', 0, 500)])).toBe('Claude working 1:05')
   expect(claudeSummary([turn('one', 0, 60), turn('two', 30, 120), turn('three', 180, 200), span('a', 0, 900)]))
-    .toBe('Claude working 2:20, between turns 1:00. Longest turn 1:30: two')
+    .toBe('Claude working 2:20, between turns 1:00')
 })
 
 test('the lane holds every turn in one line, failures on top', () => {
@@ -134,4 +134,22 @@ test('the lane holds every turn in one line, failures on top', () => {
   const svg = laneSvg(spans, block, 200)
   expect(svg.match(/<rect /g)!.length).toBe(3)
   expect(svg.lastIndexOf('#dc2626')).toBeGreaterThan(svg.lastIndexOf(CLAUDE))
+})
+
+test('turnTitle drops spoken openers only', () => {
+  expect(turnTitle("Okay, so it's called Pitwatch")).toBe("It's called Pitwatch")
+  expect(turnTitle("No, I'm using the APK")).toBe("I'm using the APK")
+  expect(turnTitle('Okay so fix it')).toBe('Fix it')
+  expect(turnTitle('No tests fail')).toBe('No tests fail')
+  expect(turnTitle('OK button is broken')).toBe('OK button is broken')
+  expect(turnTitle('Okay, so')).toBe('Okay, so')
+})
+
+test('longWords reads as a length, not a clock time', () => {
+  expect([longWords(45000), longWords(1035000), longWords(3900000)]).toEqual(['45s long', '17m long', '1h 5m long'])
+})
+
+test('nestSpans puts an agent under the turn it started in', () => {
+  const got = nestSpans([span('late', 500, 600), turn('two', 100, 200), span('kid', 150, 400), turn('one', 0, 50), span('gap', 60, 70)])
+  expect(got.map(n => `${n.span.row.id} ${n.child}`)).toEqual(['one false', 'gap false', 'two false', 'kid true', 'late false'])
 })

@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { agyItemFromCall, agyItemFromTask, agyModel } from './cards'
+import { agyItemFromCall, agyItemFromTask, agyModel, callName } from './cards'
 import { toTaskView } from './register'
 import type { DirectCall, TaskView } from '../types'
 
@@ -98,5 +98,18 @@ test('toTaskView reads mode and a defensive swarm', () => {
   expect(bad.mode).toBe('')
   expect(bad.swarm).toBeUndefined()
   expect(toTaskView({ key: 't' }).swarm).toBeUndefined()
+})
+
+test('callName drops spec boilerplate', () => {
+  expect(callName('[C-coding] Fix the parser')).toBe('Fix the parser')
+  expect(callName('# Cerebro: names')).toBe('Cerebro: names')
+  expect(callName('Do not use tools. PLAN REVIEW ONLY. Find the best way')).toBe('Plan review: Find the best way')
+  expect(callName('')).toBe('(no command)')
+})
+
+test('a direct call keeps its color wherever it sits in the list, and is never red', () => {
+  const a = agyItemFromCall(call({ head: 'Edit an Android app' }), 0)
+  expect(agyItemFromCall(call({ head: 'Edit an Android app' }), 5).hue).toBe(a.hue)
+  for (const head of ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j']) expect(agyItemFromCall(call({ head }), 0).hue).not.toBe(0)
 })
 
