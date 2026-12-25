@@ -1,6 +1,6 @@
 ---
 name: agy
-description: Use before delegating any coding, review or plan-review work to agy (Google's Antigravity CLI) or running a mini_cerebro swarm - one-shot agy calls, swarm manifests, choosing model and effort, writing the spec, verifying agy's diffs, handling the agy quota. Holds the agy rules, the spec-driven dispatch method, the swarm runner (scripts/mini_cerebro.py) and its checks.
+description: Use before delegating any coding, review or plan-review work to agy (Google's Antigravity CLI) or running a mini_cerebro swarm, and whenever the user asks for a swarm - one-shot agy calls, swarm manifests, choosing model and effort, writing the spec, verifying agy's diffs, handling the agy quota. Holds the agy rules, the spec-driven dispatch method, the swarm runner (scripts/mini_cerebro.py) and its checks.
 ---
 
 # agy rules
@@ -169,7 +169,7 @@ calls persist to agy's own conversation DB and need no wrapper. The wrapper send
 6. **Scope each call to one file or one tightly bounded concern.** Decompose multi-file features first.
 7. **Run agy calls sequentially.** Never two agy Bash calls in the same message (one backgrounds or
    times out). This is about the Bash tool, not about agy: parallelism is fine through a swarm (the
-   runner manages the processes) or through separate sessions. For 2+ independent tasks use a swarm
+   runner manages the processes) or through separate sessions. For 2+ independent tasks use parallel Cerebro tasks
    instead of serial calls. (Same rule as in `CLAUDE.md`.)
 8. **Headless agy cannot prompt for approval**, so file reads are auto-denied
    (`jetski: no output produced - a tool required the "command" permission`). Three ways around it:
@@ -239,7 +239,7 @@ After every run:
 - An empty, truncated or errored reviewer response is not a finding: retry once, else count the round
   as "no material findings" and say so.
 - Skip the loop for trivial one-file changes where the approach is obvious.
-- Two or more independent tasks: a Cerebro swarm (parallel workers) instead of serial agy calls. Single
+- Two or more independent tasks and no swarm asked for: parallel Cerebro tasks instead of serial agy calls. Single
   task: plain agy. **[WIN]** use `mini_cerebro.py`; see `playbook.md`.
 
 ## Native /goal and /swarm (`mode` on a Cerebro task)
@@ -254,11 +254,12 @@ inline (not `@file`); lint says so. Everything else (check, retry, timeout, pane
   two attempts are not enough. agy loops until it judges the goal met; the task `check` is still the
   judge. It has no iteration cap, so always set `timeout_s`. Never for a spec that is just "make this
   edit". Say so to the user when you pick it.
-- **`/swarm`: only when the user asks for it.** Every worker is a separate agent on the shared quota, and the
-  token count and panel card cover the coordinator, not the workers (56k for a trivial task suggests
-  that; unconfirmed). For 2+ independent tasks a Cerebro swarm is better: worktrees, `owns`,
-  a check per task. Native `/swarm` only earns its cost when workers must talk to each other mid-flight.
-  Helium only, one task, `max_parallel` 1, never on Neon or Claude models.
+- **"Swarm" from the user always means `/swarm`.** When the user asks for a swarm ("swarm", "agy swarm",
+  "use a swarm"), run one task with `"mode": "swarm"` (through `mini_cerebro.py`, so Cerebro shows it),
+  Helium only, `max_parallel` 1, never on Neon or Claude models. Do not substitute several parallel Cerebro
+  tasks or Claude sub-agents. Parallel Cerebro tasks are for splitting work yourself when no swarm was asked for.
+  Every `/swarm` worker is a separate agent on the shared quota, and the token count and panel card cover the
+  coordinator, not the workers (56k for a trivial task suggests that; unconfirmed).
 - A `/goal` or `/swarm` task is never a way around a bad spec; the scope rules above still apply.
 - **agy sizes the swarm itself.** Its built-in coordinator skill says to count the pieces that can run
   independently and add that many workers ("a lean swarm is better than a crowded one"). A 2026-12-20
