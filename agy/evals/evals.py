@@ -28,7 +28,7 @@ def agy_bin():
 
 class Task:
     def __init__(self, d):
-        meta = json.loads((d / "task.json").read_text())
+        meta = json.loads((d / "task.json").read_text(encoding="utf-8"))
         self.dir = d
         self.id = d.name
         self.tier = int(meta["tier"])
@@ -36,7 +36,7 @@ class Task:
         self.spec_quality = meta.get("spec", "tight")
         self.timeout_s = int(meta.get("timeout_s", 600))
         self.protected = meta.get("protected", [])
-        self.spec = (d / "spec.md").read_text().strip()
+        self.spec = (d / "spec.md").read_text(encoding="utf-8").strip()
 
 
 def load_tasks(patterns="*"):
@@ -66,9 +66,10 @@ def hash_files(ws, rels):
 def run_check(task, ws):
     env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "LANG", "TMPDIR", "SYSTEMROOT")}
     env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env["PYTHONUTF8"] = "1"  # check.py reads UTF-8 files
     try:
         p = subprocess.run([sys.executable, str(task.dir / "check.py"), str(ws)], cwd=ws, env=env,
-                           capture_output=True, text=True, timeout=CHECK_TIMEOUT_S)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=CHECK_TIMEOUT_S)
     except subprocess.TimeoutExpired:
         return {"passed": 0, "total": 0, "failed": [["check", "timeout"]], "ok": False}
     res = None
@@ -86,13 +87,15 @@ def run_check(task, ws):
 
 
 def run_agent(model, task, ws):
-    cmd = [agy_bin(), "--dangerously-skip-permissions", "--model", model, "--output-format", "json",
-           "--print-timeout", f"{max(1, task.timeout_s // 60)}m", "--print", "[C-coding] " + task.spec]
+    agy = agy_bin()
+    head = [sys.executable, agy] if agy.endswith(".py") else [agy]
+    cmd = head + ["--dangerously-skip-permissions", "--model", model, "--output-format", "json",
+                  "--print-timeout", f"{max(1, task.timeout_s // 60)}m", "--print", "[C-coding] " + task.spec]
     env = dict(os.environ, EVAL_TASK_ID=task.id)
     t0 = time.time()
     try:
         p = subprocess.run(cmd, cwd=ws, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                           timeout=task.timeout_s + 60)
+                           encoding="utf-8", errors="replace", timeout=task.timeout_s + 60)
     except subprocess.TimeoutExpired:
         return {"status": "timeout", "seconds": time.time() - t0, "tokens": 0}
     wall = time.time() - t0
@@ -193,7 +196,7 @@ def cmd_run(a):
         if rec is None:
             return
         with lock:
-            with out.open("a") as f:
+            with out.open("a", encoding="utf-8") as f:
                 f.write(json.dumps(rec) + "\n")
             tag = {True: "PASS", False: "FAIL", None: rec["status"].upper()}[rec["passed"]]
             print(f"{tag:7} {t.id:26} {m:24} r{r} {rec['tokens'] // 1000:>4}k tok {rec['seconds']:>6}s "
@@ -232,7 +235,7 @@ def sign_test_p(only_a, only_b):
 def load_trials(paths):
     out = []
     for p in paths:
-        for line in pathlib.Path(p).read_text().splitlines():
+        for line in pathlib.Path(p).read_text(encoding="utf-8").splitlines():
             if line.strip():
                 out.append(json.loads(line))
     return out

@@ -1,10 +1,9 @@
-import json, os, pathlib, stat, sys, tempfile, unittest
+import json, os, pathlib, sys, tempfile, unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import evals
 
-FAKE = f"""#!{sys.executable}
-import json, os, pathlib, shutil, sys
+FAKE = f"""import json, os, pathlib, shutil, sys
 model = sys.argv[sys.argv.index("--model") + 1]
 if model == "quota":
     print(json.dumps({{"status": "ERROR", "response": "Individual quota reached. Resets in 1h"}})); sys.exit(3)
@@ -50,8 +49,8 @@ class Tasks(unittest.TestCase):
 class Pipeline(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
-        fake = pathlib.Path(self.tmp) / "fakeagy"
-        fake.write_text(FAKE); fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+        fake = pathlib.Path(self.tmp) / "fakeagy.py"
+        fake.write_text(FAKE, encoding="utf-8")
         os.environ["EVAL_AGY"] = str(fake)
         os.environ["EVAL_FAKE_TASKS"] = str(evals.TASKS)
 

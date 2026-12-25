@@ -128,7 +128,7 @@ if not snapshot_recorded:
 
         # Assert started_at is parseable ISO 8601 UTC string
         started_at_str = final_data["started_at"]
-        parsed_dt = datetime.datetime.fromisoformat(started_at_str)
+        parsed_dt = datetime.datetime.fromisoformat(started_at_str.replace("Z", "+00:00"))
         assert parsed_dt.tzinfo is not None, "started_at must have timezone info"
 
         # Assert task fields

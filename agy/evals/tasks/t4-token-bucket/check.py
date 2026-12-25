@@ -64,15 +64,16 @@ with c.case("contention, frozen clock: grants exactly burst"):
     [t.start() for t in ts]; [t.join() for t in ts]
     assert sum(got) == 100, sum(got)
 with c.case("contention, real clock: never exceeds burst + rate*elapsed"):
-    b = m.TokenBucket(2000, 10); stop = time.monotonic() + 0.3; got = []; start = time.monotonic()
+    clock = time.perf_counter  # monotonic ticks every 15 ms on Windows before Python 3.13
+    b = m.TokenBucket(2000, 10, clock=clock); stop = clock() + 0.3; got = []; start = clock()
     def work():
         n = 0
-        while time.monotonic() < stop:
+        while clock() < stop:
             if b.try_acquire(): n += 1
         got.append(n)
     ts = [threading.Thread(target=work) for _ in range(8)]
     [t.start() for t in ts]; [t.join() for t in ts]
-    limit = 10 + 2000 * (time.monotonic() - start) + 1
+    limit = 10 + 2000 * (clock() - start) + 1
     assert sum(got) <= limit, (sum(got), limit)
     assert sum(got) >= 0.7 * (10 + 2000 * 0.3), f"too stingy: {sum(got)}"
 with c.case("has tests"):
