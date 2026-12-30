@@ -1,5 +1,10 @@
 # Changes
 
+## 1.2.2: the cold-send guard works in the desktop app
+
+- Desktop messages arrive with origin `sdk`, which the guard skipped. It now asks before a cold send there too, without the handoff choices.
+- Test: `claude plugin test cache-keeper`.
+
 ## 1.2.1: portable handoffs
 
 - Handoffs use project-relative or `~/` paths and list unpushed work, so they hold up on another machine.

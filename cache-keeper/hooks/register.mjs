@@ -47,6 +47,8 @@ const S = {
 }
 
 const settings = { bigTokens: 150000, guard: true, ttlMin: 0, alerts: true, keepWarmHours: 4, autoHandoff: true, rebakeTokens: 20000 }
+// Origins a person's message arrives with. 'sdk' is the desktop app (and claude -p, where ui.ask rejects and the message sends).
+const fromPerson = o => !!o && (o.kind === 'composer' || o.kind === 'bridge' || o.kind === 'sdk')
 const names = { cache: 'cache', keepwarm: 'keepwarm', board: 'board', handoff: 'handoff' }
 
 let now = 0
@@ -607,10 +609,10 @@ export function register(on) {
   // The first prompt names the session on the board
   on('prompt.submit', async ($, e, next) => {
     now = await $.clock.now()
-    if (S.label === basename(S.cwd) && e.origin && e.origin.kind === 'composer' && e.text) {
+    if (S.label === basename(S.cwd) && fromPerson(e.origin) && e.text) {
       S.label = basename(S.cwd) + ' · ' + clip(e.text, 40)
     }
-    const fromUserMsg = e.origin && (e.origin.kind === 'composer' || e.origin.kind === 'bridge')
+    const fromUserMsg = fromPerson(e.origin)
     const typedText = String(e.text || '').trim()
     const held = H.text && !H.continuing && fromUserMsg && !typedText.startsWith('/') ? { text: H.text, path: H.path, auto: H.auto } : null
     // Any user message makes the next bake due again
@@ -626,7 +628,7 @@ export function register(on) {
     const ttl = ttlMin()
     const left = msLeft(S.lastActivity, ttl)
     const isCold = left !== null && left <= 0
-    const fromUser = e.origin && (e.origin.kind === 'composer' || e.origin.kind === 'bridge')
+    const fromUser = fromPerson(e.origin)
     if (!settings.guard || !fromUser || !isCold || S.ctx < settings.bigTokens || e.turnId) return next(e)
     const cost = money(rewriteCost(S.ctx, S.model, ttl))
     let answer = 'Send anyway'
@@ -636,12 +638,14 @@ export function register(on) {
       saves = handoffSavings()
       H.text = ''
     }
-    const options = held
+    // shortcut: no handoff choices on 'sdk'; /clear and the clipboard are unverified there
+    const offerHandoff = held && e.origin.kind !== 'sdk'
+    const options = offerHandoff
       ? ['Clear and continue with handoff', 'Copy handoff and cancel', 'Send anyway', 'Compact first, then send', 'Cancel']
       : ['Send anyway', 'Compact first, then send', 'Cancel']
     try {
       answer = await $.ui.ask(
-        `Cache went cold ${minutes(-left)} ago. Sending now rewrites ${tokens(S.ctx)} tokens of context (about ${cost}).${held ? ` A handoff is ready: starting fresh with it saves about ${money(saves)}.` : ''} What should happen?`,
+        `Cache went cold ${minutes(-left)} ago. Sending now rewrites ${tokens(S.ctx)} tokens of context (about ${cost}).${offerHandoff ? ` A handoff is ready: starting fresh with it saves about ${money(saves)}.` : ''} What should happen?`,
         options,
       )
     } catch {
