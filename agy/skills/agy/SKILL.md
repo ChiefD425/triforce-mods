@@ -166,6 +166,9 @@ calls persist to agy's own conversation DB and need no wrapper. The wrapper send
    `logs/<key>.log`, not the Bash tool's output.
 4. **Pass `--print-timeout 20m`** (default is 5m). The stdin rule is the real fix for empty output.
 5. **Check for empty output after every call.** Retry once, then make the edit directly.
+   A print call can also freeze partway through its answer and sit until `--print-timeout`
+   (`AGY_ERROR ... "reason":"print_timeout"`, after about 1 minute of normal work). An unattended
+   job should set the timeout a few times above its usual run and retry once on that reason only.
 6. **Scope each call to one file or one tightly bounded concern.** Decompose multi-file features first.
 7. **Run agy calls sequentially.** Never two agy Bash calls in the same message (one backgrounds or
    times out). This is about the Bash tool, not about agy: parallelism is fine through a swarm (the
