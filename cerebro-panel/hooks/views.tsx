@@ -2,12 +2,18 @@ import type { DirectCall, RunView, SubagentView } from '../types'
 import { ACCENT, AgyCard, agyItemFromCall, agyItemFromTask, agyModel, BAD, clockTime, GEMINI, GOOD, hueOf, SubagentCard, WARN, wrapWords } from './cards'
 import { feedTime, taskId } from './members'
 import type { Alert, FeedItem, HistoryEntry, Row } from './members'
+import { SWARM_H, swarmSvg } from './sprites'
 
 export type Els = { Box: any; Text: any; Button: any; Svg: any | null }
 export type Tab = 'now' | 'history' | 'timeline' | 'handoffs'
 export const HISTORY_LIMIT = 20
+export const LINGER_MS = 20_000
+export const SWARM_AT = 6
 export const GLYPH: Record<Row['state'], string> = { working: '●', checking: '◐', queued: '○', done: '✓', failed: '✗' }
 type Act = () => void | Promise<unknown>
+
+const isLingering = (r: Row, nowMs: number) =>
+  (r.state === 'done' || r.state === 'failed') && r.endedAtMs > 0 && nowMs - r.endedAtMs >= 0 && nowMs - r.endedAtMs < LINGER_MS
 
 function findAgent(rowId: string, runs: RunView[], calls: DirectCall[], subs: SubagentView[]) {
   for (const run of runs) {
@@ -236,18 +242,26 @@ export function Now({ E, w, runs, calls, subs, rows, alerts, quota, banner, empt
   tick: number
   onOpen: (id: string) => void | Promise<unknown>
 }) {
-  const { Box, Text } = E
+  const { Box, Text, Svg } = E
+  const px = Math.max(120, Math.floor(w * 7))
 
   const liveGroup = (source: 'call' | 'sub', title: string, colour: string, id: string) => {
     const live = rows.filter(r => r.source === source && (r.state === 'working' || r.state === 'checking'))
-    if (live.length === 0) return null
+    const lingering = rows.filter(r => r.source === source && isLingering(r, nowMs))
+    const shown = [...live, ...lingering]
+    if (shown.length === 0) return null
+    const doneCount = lingering.length
+    const failedCount = lingering.filter(r => r.state === 'failed').length
     return (
       <Box key={id} flexDirection="column" marginBottom={1}>
         <Box flexDirection="row" justifyContent="space-between" width={w}>
           <Text bold color={colour}>{title}</Text>
           <Text dimColor>{`${live.length} live`}</Text>
         </Box>
-        {live.map(row => (
+        {Svg && shown.length >= SWARM_AT ? (
+          <Svg source={swarmSvg({ done: doneCount, total: shown.length, failed: failedCount, width: px })} alt={`Swarm: ${doneCount} of ${shown.length} done, ${failedCount} failed`} width={px} height={SWARM_H} />
+        ) : null}
+        {shown.map(row => (
           <AgentCard key={`row-${row.id}`} E={E} w={w} rowId={row.id} runs={runs} calls={calls} subs={subs} nowMs={nowMs} tick={tick} onOpen={onOpen} />
         ))}
       </Box>
@@ -269,18 +283,40 @@ export function Now({ E, w, runs, calls, subs, rows, alerts, quota, banner, empt
       {runs.map(run => {
         const mine = rows.filter(r => r.runId === run.runId)
         const live = mine.filter(r => r.state === 'working' || r.state === 'checking')
+        const lingering = mine.filter(r => isLingering(r, nowMs))
         const queued = mine.filter(r => r.state === 'queued')
-        if (live.length === 0 && queued.length === 0) return null
+        if (live.length === 0 && queued.length === 0 && lingering.length === 0) return null
         const over = mine.filter(r => r.state === 'done' || r.state === 'failed')
+        const failed = mine.filter(r => r.state === 'failed')
+        const runSwarm = Boolean(Svg) && mine.length >= SWARM_AT
+        const cards = [...live, ...lingering]
         return (
           <Box key={`run-${run.runId}`} flexDirection="column" marginBottom={1}>
             <Box flexDirection="row" justifyContent="space-between" width={w}>
               <Text bold wrap="wrap">{run.runName}</Text>
               {runSummary(Text, run, over.length, mine.length)}
             </Box>
-            {live.map(row => (
-              <AgentCard key={`row-${row.id}`} E={E} w={w} rowId={row.id} runs={runs} calls={calls} subs={subs} nowMs={nowMs} tick={tick} onOpen={onOpen} />
-            ))}
+            {runSwarm ? (
+              <Svg source={swarmSvg({ done: over.length, total: mine.length, failed: failed.length, width: px })} alt={`Swarm: ${over.length} of ${mine.length} done, ${failed.length} failed`} width={px} height={SWARM_H} />
+            ) : null}
+            {cards.map(row => {
+              const task = !runSwarm && Svg ? run.tasks.find(t => taskId(run.runId, t.key) === row.id) : undefined
+              const workers = task && task.mode === 'swarm' && task.status === 'running' && task.swarm
+                ? task.swarm.members.filter(m => m.role !== 'coordinator').length
+                : 0
+              const card = (
+                <AgentCard key={`row-${row.id}`} E={E} w={w} rowId={row.id} runs={runs} calls={calls} subs={subs} nowMs={nowMs} tick={tick} onOpen={onOpen} />
+              )
+              if (workers >= 2) {
+                return (
+                  <Box key={`sw-${row.id}`} flexDirection="column">
+                    <Svg source={swarmSvg({ done: 0, total: workers, failed: 0, width: px })} alt={`Swarm: 0 of ${workers} done, 0 failed`} width={px} height={SWARM_H} />
+                    {card}
+                  </Box>
+                )
+              }
+              return card
+            })}
             {queued.length > 0 ? (
               <Text dimColor wrap="wrap">{`○ Queued · ${queued.length}: ${queued.map(r => r.name).join(', ')}`}</Text>
             ) : null}

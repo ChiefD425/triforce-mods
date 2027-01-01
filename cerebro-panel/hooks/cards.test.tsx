@@ -5,7 +5,6 @@ import {
   cardBarText,
   clockTime,
   crab,
-  petSvg,
   shortModel,
   tokenText,
 } from './cards'
@@ -19,12 +18,7 @@ const paneProps: RenderPropsOf['Pane'] = {
   view: {},
 }
 
-test("petSvg draws a crab in the subagent's colour, cached", () => {
-  const s0 = petSvg(0, 0)
-  expect(s0).toContain('#dc2626')
-  expect(s0).toContain('<svg')
-  expect(petSvg(0, 0)).toBe(s0)
-  expect(petSvg(5, 3)).toContain('#2563eb')
+test('crab frame shapes', () => {
   expect(crab(3).body.length).toBeGreaterThan(crab(0).body.length - 4)
   expect(crab(2).eyes.length).toBe(2)
 })

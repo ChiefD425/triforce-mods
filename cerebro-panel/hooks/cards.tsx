@@ -1,4 +1,6 @@
 import type { DirectCall, SubagentView, TaskView } from '../types'
+import { activityOf, SCENE_H, SCENE_W, sceneSvg } from './sprites'
+import type { Activity, Mood } from './sprites'
 
 export const ACCENT = '#d97757'
 export const GOOD = '#16a34a'
@@ -12,8 +14,6 @@ const HISTORY = 3
 export const KEEP_FINISHED = 3
 // Columns the pet takes beside a card; the Svg is 48 by 36 CSS pixels.
 const PET_W = 8
-const PET_PX_W = 48
-const PET_PX_H = 36
 const FRAMES = 4
 const CELL = 3
 const CARD_BAR_H = 10
@@ -30,10 +30,6 @@ export const HUES: { name: string; color: string }[] = [
   { name: 'pink', color: '#db2777' },
 ]
 export const hueOf = (hue: number) => HUES[((hue % HUES.length) + HUES.length) % HUES.length]!
-
-// Eyes and outline are the same on every pet.
-const EYE = '#2b1d16'
-const OUTLINE = '#2b1d16'
 
 type Px = [x: number, y: number]
 const span = (y: number, from: number, to: number): Px[] => Array.from({ length: to - from + 1 }, (_, i) => [from + i, y] as Px)
@@ -60,37 +56,6 @@ export function crab(frame: number): { body: Px[]; eyes: Px[] } {
   const eyes: Px[] = frame === 2 ? [[5, 4], [10, 4]] : [[5, 3], [5, 4], [10, 3], [10, 4]]
   const move = (p: Px): Px => [p[0], p[1] + dy]
   return { body: body.map(move), eyes: eyes.map(move) }
-}
-
-const petCache = new Map<string, string>()
-
-export function petSvg(hue: number, frame: number) {
-  const key = `${hue % HUES.length}:${frame}`
-  const hit = petCache.get(key)
-  if (hit) return hit
-  const { body, eyes } = crab(frame)
-  const fill = hueOf(hue).color
-  const has = new Set(body.map(([x, y]) => `${x},${y}`))
-  // A one-pixel outline round the body, so every colour reads on light and dark.
-  const ring = new Set<string>()
-  for (const [x, y] of body) {
-    for (const [ax, ay] of [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]] as Px[]) {
-      const k = `${ax},${ay}`
-      if (!has.has(k)) ring.add(k)
-    }
-  }
-  const rect = (x: number, y: number, c: string) => `<rect x="${x + 1}" y="${y + 1}" width="1" height="1" fill="${c}"/>`
-  const parts = [
-    ...[...ring].map(k => {
-      const [x, y] = k.split(',').map(Number)
-      return rect(x!, y!, OUTLINE)
-    }),
-    ...body.map(([x, y]) => rect(x, y, fill)),
-    ...eyes.map(([x, y]) => rect(x, y, EYE)),
-  ]
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 13" width="${PET_PX_W}" height="${PET_PX_H}" shape-rendering="crispEdges">${parts.join('')}</svg>`
-  petCache.set(key, svg)
-  return svg
 }
 
 export type Phase = 'working' | 'done' | 'failed'
@@ -235,10 +200,11 @@ export function SubagentCard(props: {
   const barColor = phase === 'failed' ? BAD : hueOf(hue).color
   const barPx = Math.max(60, Math.floor(cw * 7))
   const frame = live ? props.tick % FRAMES : 0
+  const mood: Mood = item.status === 'running' ? 'working' : item.status === 'completed' ? 'done' : item.status === 'killed' ? 'stopped' : 'failed'
 
   const pet = Svg ? (
     <Box key={`pet-${item.key}`} width={PET_W} flexShrink={0}>
-      <Svg source={petSvg(hue, frame)} alt={`Claude crab, ${hueOf(hue).name}`} width={PET_PX_W} height={PET_PX_H} />
+      <Svg source={sceneSvg({ pet: 'crab', hue, mood, activity: activityOf(item.now ?? ''), seat })} alt={`Claude crab, ${hueOf(hue).name}`} width={SCENE_W} height={SCENE_H} />
     </Box>
   ) : (
     <Box key={`pet-${item.key}`} width={PET_W} flexShrink={0} flexDirection="column">
@@ -325,38 +291,6 @@ export function arch(frame: number): Px[] {
   return out
 }
 
-const archCache = new Map<string, string>()
-
-/** The arch in hue `hue`, lighter towards the top like the Antigravity mark, outlined so it reads on light and dark. */
-export function archSvg(hue: number, frame: number): string {
-  const key = `${hue % HUES.length}:${frame % 2}`
-  const hit = archCache.get(key)
-  if (hit) return hit
-  const body = arch(frame)
-  const base = hueOf(hue).color
-  const top = Math.min(...body.map(([, y]) => y))
-  const shade = (y: number) => (y - top <= 2 ? mix(base, '#ffffff', 0.45) : y - top <= 4 ? mix(base, '#ffffff', 0.2) : base)
-  const has = new Set(body.map(([x, y]) => `${x},${y}`))
-  const ring = new Set<string>()
-  for (const [x, y] of body) {
-    for (const [ax, ay] of [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]] as Px[]) {
-      const k = `${ax},${ay}`
-      if (!has.has(k)) ring.add(k)
-    }
-  }
-  const rect = (x: number, y: number, c: string) => `<rect x="${x + 1}" y="${y + 1}" width="1" height="1" fill="${c}"/>`
-  const parts = [
-    ...[...ring].map(k => {
-      const [x, y] = k.split(',').map(Number)
-      return rect(x!, y!, OUTLINE)
-    }),
-    ...body.map(([x, y]) => rect(x, y, shade(y))),
-  ]
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 14" width="${PET_PX_W}" height="${PET_PX_H}" shape-rendering="crispEdges">${parts.join('')}</svg>`
-  archCache.set(key, svg)
-  return svg
-}
-
 /** The terminal's arch: two lines of block glyphs, floating on odd frames. */
 export function archGlyph(frame: number): [string, string] {
   return frame % 2 === 1 ? [' ▗▛▜▖', ' ▘  ▝'] : ['  ▄▄ ', ' ▟▘▝▙']
@@ -364,7 +298,10 @@ export function archGlyph(frame: number): [string, string] {
 
 // ---------- agy cards: a swarm task or a direct agy call, drawn like a subagent card with an arch ----------
 
-export type AgyItem = { key: string; title: string; goal: string; who: string; phase: Phase; lead: string; meta: string; hue: number; seat: number }
+export type AgyItem = {
+  key: string; title: string; goal: string; who: string; phase: Phase; lead: string; meta: string; hue: number; seat: number
+  activity: Activity; mood: Mood
+}
 
 /** Splits text into lines of at most `width` characters at spaces; a longer word is broken. Never drops text. */
 export function wrapWords(text: string, width: number): string[] {
@@ -431,6 +368,8 @@ export function modeBadge(task: TaskView): string {
 
 export function agyItemFromTask(task: TaskView, seat: number): AgyItem {
   const phase = phaseOfStatus(task.status)
+  const mood: Mood = phase === 'working' ? 'working' : phase === 'done' ? 'done' : task.status === 'lost' ? 'stopped' : 'failed'
+  const activity: Activity = task.phase === 'checking' ? 'terminal' : 'edit'
   const tries = task.attempts > 1 ? ` on attempt ${task.attempts}` : ''
   const lead =
     phase === 'working'
@@ -455,6 +394,8 @@ export function agyItemFromTask(task: TaskView, seat: number): AgyItem {
     meta: [task.tokens > 0 ? `${tokenText(task.tokens)} tokens` : '', time].filter(Boolean).join(' · '),
     hue: seat + AGY_HUE_OFFSET,
     seat,
+    activity,
+    mood,
   }
 }
 
@@ -476,6 +417,7 @@ function nameHue(name: string): number {
 
 export function agyItemFromCall(call: DirectCall, seat: number): AgyItem {
   const phase: Phase = call.state === 'live' ? 'working' : call.state === 'done' ? 'done' : 'failed'
+  const mood: Mood = call.state === 'live' ? 'working' : call.state === 'done' ? 'done' : call.state === 'fail' ? 'failed' : 'stopped'
   const lead = call.state === 'live' ? 'Running' : call.state === 'done' ? 'Done' : call.state === 'fail' ? 'Failed' : 'Lost track of it'
   const folder = call.cwd ? (call.cwd.split(/[/\\]/).filter(Boolean).pop() ?? call.cwd) : ''
   const tokens = call.inputTokens + call.outputTokens
@@ -490,6 +432,8 @@ export function agyItemFromCall(call: DirectCall, seat: number): AgyItem {
     meta: [tokens > 0 ? `${tokenText(tokens)} tokens` : '', clockTime(call.elapsedS * 1000)].filter(Boolean).join(' · '),
     hue: nameHue(name),
     seat,
+    activity: 'think',
+    mood,
   }
 }
 
@@ -514,7 +458,7 @@ export function AgyCard(props: { item: AgyItem; width: number; tick: number; Box
          borderColor={live ? color : undefined} borderDimColor={!live} paddingX={1} paddingY={1} gap={0}>
       {Svg ? (
         <Box width={PET_W} flexShrink={0}>
-          <Svg source={archSvg(item.hue, frame)} alt={`agy arch, ${hueOf(item.hue).name}`} width={PET_PX_W} height={PET_PX_H} />
+          <Svg source={sceneSvg({ pet: 'arch', hue: item.hue, mood: item.mood, activity: item.activity, seat: item.seat })} alt={`agy arch, ${hueOf(item.hue).name}`} width={SCENE_W} height={SCENE_H} />
         </Box>
       ) : (
         <Box width={PET_W} flexShrink={0} flexDirection="column">

@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { arch, archGlyph, archSvg, mix } from './cards'
+import { arch, archGlyph, mix } from './cards'
 
 test('mix blends two colours', () => {
   expect(mix('#000000', '#ffffff', 0)).toBe('#000000')
@@ -16,18 +16,6 @@ test('the arch rests on even frames and floats on odd ones', () => {
   // Open underneath: the middle of the bottom row is empty.
   expect(rest.some(([x, y]) => x === 7 && y === 11)).toBe(false)
   expect(rest.some(([x, y]) => x === 1 && y === 11)).toBe(true)
-})
-
-test('archSvg draws in the hue, lighter at the top, cached', () => {
-  const blue = archSvg(5, 0)
-  expect(blue).toContain('<svg')
-  expect(blue).toContain('shape-rendering')
-  expect(blue).toContain('#2563eb')
-  expect(blue).toContain(mix('#2563eb', '#ffffff', 0.45))
-  expect(archSvg(5, 0)).toBe(blue)
-  expect(archSvg(5, 2)).toBe(blue)
-  expect(archSvg(5, 1)).not.toBe(blue)
-  expect(archSvg(0, 0)).toContain('#dc2626')
 })
 
 test('archGlyph has two lines per frame', () => {
