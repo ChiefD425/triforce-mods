@@ -7,7 +7,7 @@ import { SWARM_H, swarmSvg } from './sprites'
 export type Els = { Box: any; Text: any; Button: any; Svg: any | null }
 export type Tab = 'now' | 'history' | 'timeline' | 'handoffs'
 export const HISTORY_LIMIT = 20
-export const LINGER_MS = 20_000
+export const LINGER_MS = 180_000
 export const SWARM_AT = 6
 export const GLYPH: Record<Row['state'], string> = { working: '●', checking: '◐', queued: '○', done: '✓', failed: '✗' }
 type Act = () => void | Promise<unknown>

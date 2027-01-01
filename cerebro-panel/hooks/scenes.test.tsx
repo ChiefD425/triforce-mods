@@ -95,15 +95,15 @@ test('agyItemFromCall sets activity and mood', () => {
 })
 
 test('Now lingers ended subagents for LINGER_MS', () => {
-  expect(LINGER_MS).toBe(20_000)
+  expect(LINGER_MS).toBe(180_000)
   const subs = [
-    sub({ key: 'recent', agentId: 'r', description: 'Ended 5s ago', status: 'completed', endedAtMs: NOW - 5_000 }),
-    sub({ key: 'old', agentId: 'o', description: 'Ended 25s ago', status: 'completed', endedAtMs: NOW - 25_000 }),
+    sub({ key: 'recent', agentId: 'r', description: 'Ended 175s ago', status: 'completed', endedAtMs: NOW - 175_000 }),
+    sub({ key: 'old', agentId: 'o', description: 'Ended 185s ago', status: 'completed', endedAtMs: NOW - 185_000 }),
   ]
   const out = renderNow(subs)
   const joined = out.text.join(' ')
-  expect(joined).toContain('Ended 5s ago')
-  expect(joined).not.toContain('Ended 25s ago')
+  expect(joined).toContain('Ended 175s ago')
+  expect(joined).not.toContain('Ended 185s ago')
   expect(joined).toContain('0 live')
   expect(joined).toContain('Nothing is running.')
 })
