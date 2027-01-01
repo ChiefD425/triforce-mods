@@ -1,4 +1,4 @@
-import { arch, BAD, crab, GOOD, hueOf, HUES, mix } from './cards'
+import { arch, BAD, crab, GOOD, hueOf, HUES, knot, mix } from './cards'
 
 export type Activity = 'terminal' | 'edit' | 'read' | 'web' | 'think'
 export type Mood = 'working' | 'done' | 'failed' | 'stopped'
@@ -52,12 +52,15 @@ function outlinedRects(
   return parts.join('')
 }
 
-function petBody(pet: 'crab' | 'arch', hue: number, frame: number): string {
+function petBody(pet: 'crab' | 'arch' | 'knot', hue: number, frame: number): string {
   const ox = r1((SCENE_W - 18 * CELL) / 2)
   const base = hueOf(hue).color
   if (pet === 'crab') {
     const { body, eyes } = crab(frame)
     return outlinedRects(body, () => base, eyes, ox, 1)
+  }
+  if (pet === 'knot') {
+    return outlinedRects(knot(frame), () => base, [], ox, -1)
   }
   const body = arch(frame)
   const top = Math.min(...body.map(([, y]) => y))
@@ -148,7 +151,7 @@ function workingScreen(activity: Activity): { css: string; body: string } {
 const sceneCache = new Map<string, string>()
 
 export function sceneSvg(o: {
-  pet: 'crab' | 'arch'
+  pet: 'crab' | 'arch' | 'knot'
   hue: number
   mood: Mood
   activity: Activity

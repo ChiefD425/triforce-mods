@@ -1,6 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { RenderPropsOf } from 'claude-code'
 import {
+  agyPet,
   cardBarSvg,
   cardBarText,
   clockTime,
@@ -21,6 +22,12 @@ const paneProps: RenderPropsOf['Pane'] = {
 test('crab frame shapes', () => {
   expect(crab(3).body.length).toBeGreaterThan(crab(0).body.length - 4)
   expect(crab(2).eyes.length).toBe(2)
+})
+
+test('agyPet picks knot for OpenAI models or codex engine', () => {
+  expect(agyPet('gpt-6-luna')).toBe('knot')
+  expect(agyPet('gemini-helium-low')).toBe('arch')
+  expect(agyPet('whatever', 'codex')).toBe('knot')
 })
 
 test('cardBarSvg sweeps while working and fills when done', () => {

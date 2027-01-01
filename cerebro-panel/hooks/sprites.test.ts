@@ -53,8 +53,11 @@ test('sceneSvg handles done, failed, and stopped moods', () => {
 test('sceneSvg uses hue 5 (#2563eb) for both crab and arch', () => {
   const crabSvg = sceneSvg({ pet: 'crab', hue: 5, mood: 'working', activity: 'think', seat: 0 })
   const archSvg = sceneSvg({ pet: 'arch', hue: 5, mood: 'working', activity: 'think', seat: 0 })
+  const knotSvg = sceneSvg({ pet: 'knot', hue: 5, mood: 'working', activity: 'think', seat: 0 })
   expect(crabSvg).toContain('#2563eb')
   expect(archSvg).toContain('#2563eb')
+  expect(knotSvg).toContain('#2563eb')
+  expect(knotSvg).not.toBe(archSvg)
 })
 
 test('swarmSvg renders progress, caps agent squares at 60, and clamps counts', () => {

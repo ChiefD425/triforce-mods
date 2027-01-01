@@ -296,11 +296,44 @@ export function archGlyph(frame: number): [string, string] {
   return frame % 2 === 1 ? [' ▗▛▜▖', ' ▘  ▝'] : ['  ▄▄ ', ' ▟▘▝▙']
 }
 
-// ---------- agy cards: a swarm task or a direct agy call, drawn like a subagent card with an arch ----------
+// Rows of the OpenAI knot (hexagon ring) on a 16 by 12 grid: [y, from, to] spans.
+const KNOT_ROWS: [number, number, number][] = [
+  [1, 6, 9],
+  [2, 4, 11],
+  [3, 2, 5], [3, 10, 13],
+  [4, 2, 3], [4, 12, 13],
+  [5, 2, 3], [5, 7, 8], [5, 12, 13],
+  [6, 2, 3], [6, 7, 8], [6, 12, 13],
+  [7, 2, 3], [7, 12, 13],
+  [8, 2, 5], [8, 10, 13],
+  [9, 4, 11],
+  [10, 6, 9],
+]
+
+/** One frame of the knot. Even frames rest a pixel low; odd frames float a pixel up. */
+export function knot(frame: number): Px[] {
+  const dy = frame % 2 === 1 ? 0 : 1
+  const out: Px[] = []
+  for (const [y, from, to] of KNOT_ROWS) {
+    for (let x = from; x <= to; x += 1) out.push([x, y + dy])
+  }
+  return out
+}
+
+/** The terminal's knot: two lines of block glyphs, floating on odd frames. */
+export function knotGlyph(frame: number): [string, string] {
+  return frame % 2 === 1 ? [' ▗▀▀▖', ' ▝▄▄▘'] : [' ▛▀▀▜', ' ▙▄▄▟']
+}
+
+export function agyPet(model: string, engine = ''): 'arch' | 'knot' {
+  return /^(gpt-|o\d)|codex/i.test(model) || engine === 'codex' ? 'knot' : 'arch'
+}
+
+// ---------- agy cards: a swarm task or a direct agy call, drawn like a subagent card with an arch or knot ----------
 
 export type AgyItem = {
   key: string; title: string; goal: string; who: string; phase: Phase; lead: string; meta: string; hue: number; seat: number
-  activity: Activity; mood: Mood
+  activity: Activity; mood: Mood; pet: 'arch' | 'knot'
 }
 
 /** Splits text into lines of at most `width` characters at spaces; a longer word is broken. Never drops text. */
@@ -396,6 +429,7 @@ export function agyItemFromTask(task: TaskView, seat: number): AgyItem {
     seat,
     activity,
     mood,
+    pet: agyPet(task.model, task.engine),
   }
 }
 
@@ -434,10 +468,11 @@ export function agyItemFromCall(call: DirectCall, seat: number): AgyItem {
     seat,
     activity: 'think',
     mood,
+    pet: agyPet(call.model),
   }
 }
 
-/** One agy card: arch, title and mark, model and meta, the lead line, and the sparkle bar. */
+/** One agy card: arch or knot, title and mark, model and meta, the lead line, and the sparkle bar. */
 export function AgyCard(props: { item: AgyItem; width: number; tick: number; Box: any; Text: any; Svg: any | null; Button?: any; open?: { key: string; onPress: () => void | Promise<unknown> } }) {
   const { item, Box, Text, Svg } = props
   const width = Math.max(32, props.width)
@@ -452,13 +487,14 @@ export function AgyCard(props: { item: AgyItem; width: number; tick: number; Box
   const leadW = Math.max(6, cw - (live ? 2 + pulse.length + 1 : 0))
   const [b1, b2, b3] = cardBarText(item.phase, cw, props.tick, item.seat)
   const barPx = Math.max(60, Math.floor(cw * 7))
-  const [g1, g2] = archGlyph(frame)
+  const [g1, g2] = item.pet === 'knot' ? knotGlyph(frame) : archGlyph(frame)
+  const alt = `${item.pet === 'knot' ? 'GPT knot' : 'agy arch'}, ${hueOf(item.hue).name}`
   return (
     <Box key={`agy-${item.key}`} flexDirection="row" width={width} marginBottom={1} borderStyle="round"
          borderColor={live ? color : undefined} borderDimColor={!live} paddingX={1} paddingY={1} gap={0}>
       {Svg ? (
         <Box width={PET_W} flexShrink={0}>
-          <Svg source={sceneSvg({ pet: 'arch', hue: item.hue, mood: item.mood, activity: item.activity, seat: item.seat })} alt={`agy arch, ${hueOf(item.hue).name}`} width={SCENE_W} height={SCENE_H} />
+          <Svg source={sceneSvg({ pet: item.pet, hue: item.hue, mood: item.mood, activity: item.activity, seat: item.seat })} alt={alt} width={SCENE_W} height={SCENE_H} />
         </Box>
       ) : (
         <Box width={PET_W} flexShrink={0} flexDirection="column">
