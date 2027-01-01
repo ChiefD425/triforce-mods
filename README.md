@@ -86,6 +86,7 @@ I write and speak about agile and AI adoption, and my site is [triforceagility.c
 
 - `cache-keeper` is [Nate Herk's Cache Keeper](cache-keeper/LICENSE) (MIT) with my auto handoff and sync added. [cache-keeper/CHANGES.md](cache-keeper/CHANGES.md) lists what I changed.
 - `litedoc` wraps 0xovo's [LiteDoc](https://github.com/0xovo/LiteDoc) (MIT). You install that separately. The skill instructions are mine.
+- `cerebro-panel`'s activity screens, finish and fail endings and swarm counter were inspired by samyin999's [busy-clawd](https://github.com/samyin999/busy-clawd). The code and art are its own.
 - Everything else is MIT, copyright Fred Deichler. See [LICENSE](LICENSE).
 
 Report bugs as [GitHub issues](https://github.com/ChiefD425/triforce-mods/issues).
